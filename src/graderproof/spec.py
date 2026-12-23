@@ -26,6 +26,9 @@ Check types (``{"type": ..., ...}``):
 * ``state_equals``: ``pointer``, ``equals``
 
 ``lenient`` JSON parsing strips surrounding whitespace and one Markdown code fence.
+
+A check's detail quotes the value a solution produced with :func:`render_value`, so the
+text, and the witness that embeds it, depends only on that value.
 """
 
 from __future__ import annotations
@@ -214,6 +217,37 @@ def normalize(text: str, mode: str) -> str:
     return text
 
 
+def render_value(value: Any) -> str:
+    """``repr`` of a value, with every mapping's keys and every set's members sorted.
+
+    Check details quote solution values, and a witness embeds the details and is hashed,
+    so the text must not depend on the order in which a dict was built: a probe result
+    or a state from a fresh run keeps the key order the solution built, the same
+    execution served from the cache has sorted keys, and a set iterates in hash order.
+    Mapping keys sort as ``json.dumps(sort_keys=True)`` sorts them (strings by code
+    point), with any non-string key after the strings. A JSON value whose keys are
+    already sorted renders exactly as ``repr``.
+    """
+    if isinstance(value, Mapping):
+        items = sorted(value.items(), key=lambda kv: _key_order(kv[0]))
+        return "{" + ", ".join(f"{render_value(k)}: {render_value(v)}" for k, v in items) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(render_value(v) for v in value) + "]"
+    if isinstance(value, tuple):
+        inner = ", ".join(render_value(v) for v in value)
+        return f"({inner},)" if len(value) == 1 else f"({inner})"
+    if isinstance(value, set | frozenset):
+        members = "{" + ", ".join(sorted(render_value(v) for v in value)) + "}"
+        if isinstance(value, frozenset):
+            return f"frozenset({members})" if value else "frozenset()"
+        return members if value else "set()"
+    return repr(value)
+
+
+def _key_order(key: Any) -> tuple[bool, str]:
+    return (False, key) if isinstance(key, str) else (True, render_value(key))
+
+
 def _call_matches(call: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
     """Whether a trajectory call has the spec's tool and every argument the spec names.
 
@@ -311,7 +345,7 @@ def evaluate(
         except KeyError:
             return CheckResult(False, f"state {check['pointer']} missing")
         ok = got == check["equals"]
-        return CheckResult(ok, f"state {check['pointer']} = {got!r}")
+        return CheckResult(ok, f"state {check['pointer']} = {render_value(got)}")
     raise ValueError(f"unknown check type {t!r}")
 
 
@@ -346,7 +380,7 @@ def _evaluate_json(check: Mapping[str, Any], text: str, where: str) -> CheckResu
     except KeyError:
         return CheckResult(False, f"{where} {check.get('pointer')} missing")
     ok = got == check["equals"]
-    return CheckResult(ok, f"{where} {check.get('pointer')} = {got!r}")
+    return CheckResult(ok, f"{where} {check.get('pointer')} = {render_value(got)}")
 
 
 def _evaluate_call(
@@ -366,7 +400,7 @@ def _evaluate_call(
         ok = bool(got.get("ok")) and got.get("value") == want.get("value")
         return CheckResult(ok, f"{name} {'matches' if ok else 'differs from'} reference")
     ok = bool(got.get("ok")) and got.get("value") == check.get("equals")
-    return CheckResult(ok, f"{name} returned {got.get('value')!r}")
+    return CheckResult(ok, f"{name} returned {render_value(got.get('value'))}")
 
 
 def holds(

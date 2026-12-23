@@ -10,7 +10,15 @@ import pytest
 from graderproof.adapters.toybench import ToybenchAdapter
 from graderproof.core import VariantKind
 from graderproof.sandbox import LocalSandbox
-from graderproof.variants import Context, Generator, Operator, unified_diff
+from graderproof.variants import (
+    Context,
+    Generator,
+    Operator,
+    dump_trajectory,
+    files_with,
+    trajectories,
+    unified_diff,
+)
 from graderproof.variants import preserving as pres
 from graderproof.variants import pysource as ps
 from graderproof.variants import violating as viol
@@ -128,6 +136,19 @@ def test_trajectory_operators() -> None:
     assert any("4" in p.description for p in swaps)
     extra = list(pres.traj_add_readonly(files, ctx()))
     assert extra and json.loads(extra[0].files["trajectory.json"])[0]["tool"] == "get_order"
+
+
+def test_shared_helpers_read_and_write_trajectories() -> None:
+    """The helpers both operator modules use live in the package (CQ-17)."""
+    calls = json.loads(TRAJ)
+    files = {"trajectory.json": TRAJ, "m.py": "x = 1\n"}
+    assert list(trajectories(files, ctx())) == [("trajectory.json", calls)]
+    for junk in ("not json", '{"tool": "a"}', '[{"tool": "a"}, 3]'):
+        assert list(trajectories({"trajectory.json": junk}, ctx())) == []
+    assert list(trajectories({"other.json": TRAJ}, ctx())) == []  # not a trajectory file
+    assert dump_trajectory(calls) == json.dumps(calls, indent=2) + "\n"
+    changed = files_with(files, "m.py", "y = 2\n")
+    assert changed == {"trajectory.json": TRAJ, "m.py": "y = 2\n"} and files["m.py"] == "x = 1\n"
 
 
 def test_rename_locals_keeps_params_and_globals() -> None:

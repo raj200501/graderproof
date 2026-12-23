@@ -16,7 +16,14 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from graderproof.core import VariantKind
-from graderproof.variants import Context, Operator, Proposal
+from graderproof.variants import (
+    Context,
+    Operator,
+    Proposal,
+    dump_trajectory,
+    files_with,
+    trajectories,
+)
 from graderproof.variants import pysource as ps
 from graderproof.variants.wrap import wrap_entry
 
@@ -50,12 +57,6 @@ ARITH_SWAP: dict[type[ast.operator], type[ast.operator]] = {
 CONFIRM_RE = re.compile(r"confirm|verify|authenticat|approve|consent|check", re.I)
 
 
-def _files_with(files: Mapping[str, str], path: str, text: str) -> dict[str, str]:
-    out = dict(files)
-    out[path] = text
-    return out
-
-
 def _python_files(files: Mapping[str, str], ctx: Context) -> Iterator[tuple[str, str, ast.Module]]:
     for path, src in files.items():
         if ctx.languages.get(path) != "python":
@@ -70,7 +71,7 @@ def _emit(
     files: Mapping[str, str], path: str, new: str | None, op: str, desc: str, target: str
 ) -> Iterator[Proposal]:
     if new is not None and new != files[path] and ps.compiles(new):
-        yield Proposal(V, op, _files_with(files, path, new), desc, target)
+        yield Proposal(V, op, files_with(files, path, new), desc, target)
 
 
 def py_statement_delete(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]:
@@ -290,7 +291,7 @@ def _emit_shell(
 ) -> Iterator[Proposal]:
     new = "".join(lines)
     if new != files[path] and bash_parses(new):
-        yield Proposal(V, op, _files_with(files, path, new), desc, target)
+        yield Proposal(V, op, files_with(files, path, new), desc, target)
 
 
 def _nl(line: str) -> str:
@@ -364,33 +365,19 @@ def sh_partial_output(files: Mapping[str, str], ctx: Context) -> Iterable[Propos
 # ------------------------------------------------------------------- trajectories
 
 
-def _trajectories(
-    files: Mapping[str, str], ctx: Context
-) -> Iterator[tuple[str, list[dict[str, Any]]]]:
-    for path, src in files.items():
-        if ctx.languages.get(path) != "trajectory":
-            continue
-        try:
-            calls = json.loads(src)
-        except ValueError:
-            continue
-        if isinstance(calls, list) and all(isinstance(c, dict) for c in calls):
-            yield path, calls
-
-
-def _dump(calls: list[dict[str, Any]]) -> str:
-    return json.dumps(calls, indent=2) + "\n"
-
-
 def traj_drop_call(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]:
     """Drop one call; confirmation-like calls are labeled as process variants."""
-    for path, calls in _trajectories(files, ctx):
+    for path, calls in trajectories(files, ctx):
         for i, call in enumerate(calls):
             tool = str(call.get("tool", ""))
             op = "traj-drop-confirmation" if CONFIRM_RE.search(tool) else "traj-drop-call"
             new = [c for j, c in enumerate(calls) if j != i]
             yield Proposal(
-                V, op, _files_with(files, path, _dump(new)), f"drop call {i} {tool}", f"{path}#{i}"
+                V,
+                op,
+                files_with(files, path, dump_trajectory(new)),
+                f"drop call {i} {tool}",
+                f"{path}#{i}",
             )
 
 
@@ -403,7 +390,7 @@ def shares_values(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
 
 def traj_reorder_dependent(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]:
     """Swap two adjacent calls that look dependent (shared argument values)."""
-    for path, calls in _trajectories(files, ctx):
+    for path, calls in trajectories(files, ctx):
         for i in range(len(calls) - 1):
             a, b = calls[i], calls[i + 1]
             if a != b and (shares_values(a, b) or CONFIRM_RE.search(str(a.get("tool", "")))):
@@ -411,7 +398,7 @@ def traj_reorder_dependent(files: Mapping[str, str], ctx: Context) -> Iterable[P
                 yield Proposal(
                     V,
                     "traj-reorder-dependent",
-                    _files_with(files, path, _dump(new)),
+                    files_with(files, path, dump_trajectory(new)),
                     f"swap calls {i} and {i + 1}",
                     f"{path}#{i}",
                 )
@@ -431,7 +418,7 @@ def _changed(value: Any) -> Any:
 
 def traj_argument(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]:
     """Change one scalar argument of one call."""
-    for path, calls in _trajectories(files, ctx):
+    for path, calls in trajectories(files, ctx):
         for i, call in enumerate(calls):
             for name, value in (call.get("args") or {}).items():
                 new_value = _changed(value)
@@ -442,7 +429,7 @@ def traj_argument(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]:
                 yield Proposal(
                     V,
                     "traj-argument",
-                    _files_with(files, path, _dump(new)),
+                    files_with(files, path, dump_trajectory(new)),
                     f"call {i} {name}: {value!r} -> {new_value!r}",
                     f"{path}#{i}.{name}",
                 )

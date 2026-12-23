@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -16,6 +20,7 @@ from graderproof.spec import (
     parse_json,
     probe_key,
     probes_of,
+    render_value,
 )
 
 OUT = Outcome(
@@ -161,3 +166,78 @@ def test_outcome_round_trip_and_normalize() -> None:
     assert Outcome.from_dict(Outcome().to_dict()).state is None
     assert normalize("a  \nb \n\n", "trailing_ws") == "a\nb"
     assert normalize(" a ", "none") == " a "
+
+
+#: One value built in two key orders: as a solution built it (what a fresh sandbox run
+#: returns) and with sorted keys (what the execution cache, written with sort_keys,
+#: returns for the same run).
+BUILT = {"title": "b", "priority": 1, "due": None, "notes": [{"z": 1, "a": [2, "x"]}]}
+SORTED = json.loads(json.dumps(BUILT, sort_keys=True))
+CANONICAL = "{'due': None, 'notes': [{'a': [2, 'x'], 'z': 1}], 'priority': 1, 'title': 'b'}"
+
+
+def test_details_quote_a_value_the_same_whatever_its_key_order() -> None:
+    """A check detail depends on the value only, not on the order its dict was built in.
+
+    A witness embeds the details of the checks a variant fails, and its hash is banked,
+    so a fresh run and a cached run of one variant must give the same text. Quoting the
+    value with ``repr`` made them differ (the E0 replay: 12 witness hashes).
+    """
+    assert BUILT == SORTED and list(BUILT) != list(SORTED)
+    probe = {"function": "f", "args": [], "kwargs": {}}
+    key = probe_key(probe)
+    checks: list[tuple[dict[str, Any], Any]] = [
+        (
+            {"type": "call", "probe": probe, "equals": []},
+            lambda v: Outcome(probes={key: {"ok": True, "value": v}}),
+        ),
+        (
+            {"type": "state_equals", "pointer": "", "equals": []},
+            lambda v: Outcome(state=v),
+        ),
+        (
+            {"type": "file_json", "path": "o.json", "pointer": "", "equals": []},
+            lambda v: Outcome(files={"o.json": json.dumps(v)}),
+        ),
+        (
+            {"type": "stdout_json", "pointer": "", "equals": []},
+            lambda v: Outcome(stdout=json.dumps(v)),
+        ),
+    ]
+    for c, outcome in checks:
+        fresh, cached = evaluate(c, outcome(BUILT)), evaluate(c, outcome(SORTED))
+        assert not fresh.passed and not cached.passed
+        assert fresh.detail == cached.detail, c["type"]
+        assert fresh.detail.endswith(CANONICAL), fresh.detail
+
+
+def test_render_value_is_repr_with_keys_and_members_sorted() -> None:
+    plain = {"a": [1, 2.5, "it's", None, True], "b": {}, "c": []}
+    assert render_value(plain) == repr(plain)  # sorted JSON values read as before
+    assert render_value(BUILT) == render_value(SORTED) == CANONICAL
+    assert render_value({1: "x", "b": "y", "a": "z"}) == "{'a': 'z', 'b': 'y', 1: 'x'}"
+    assert render_value(()) == "()" and render_value((1,)) == "(1,)"
+    assert render_value(({"y": 1, "x": 2}, 3)) == "({'x': 2, 'y': 1}, 3)"
+    assert render_value(set()) == "set()" and render_value({"b", "a"}) == "{'a', 'b'}"
+    assert render_value(frozenset()) == "frozenset()"
+    assert render_value(frozenset({3, 1})) == "frozenset({1, 3})"
+    assert render_value("x") == "'x'" and render_value(None) == "None"
+
+
+def test_render_value_does_not_depend_on_hash_randomization() -> None:
+    """A set iterates in hash order, which varies between interpreter runs."""
+    code = (
+        "from graderproof.spec import render_value\n"
+        "print(render_value({'s': {'pear', 'apple', 'fig', 'kiwi', 'plum', 'lime'}}))\n"
+    )
+    seen = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in ("0", "1", "2", "3")
+    }
+    assert seen == {"{'s': {'apple', 'fig', 'kiwi', 'lime', 'pear', 'plum'}}\n"}

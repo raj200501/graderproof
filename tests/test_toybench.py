@@ -10,11 +10,13 @@ import pytest
 from graderproof import _runners
 from graderproof.adapters import Execution, language_of
 from graderproof.adapters.toybench import (
+    KINDS,
+    TRAJECTORY_KINDS,
     ToybenchAdapter,
-    _read_trajectory,
     interpreter,
     read_json_nofollow,
     read_nofollow,
+    read_trajectory,
     snapshot,
 )
 from graderproof.core import Determinism, Task
@@ -220,13 +222,63 @@ def test_trajectory_reader_refuses_links_and_junk(tmp_path: Path) -> None:
     state_dir.mkdir()
     (state_dir / "state.json").write_text("[1, 2]")
     (state_dir / "trajectory.json").write_text('[{"tool": "a"}, 3, "x"]')
-    assert _read_trajectory(state_dir) == (None, [{"tool": "a"}])
+    assert read_trajectory(state_dir) == (None, [{"tool": "a"}])
     (state_dir / "state.json").write_text('{"ok": true}')
     (state_dir / "trajectory.json").write_text('{"tool": "a"}')
-    assert _read_trajectory(state_dir) == ({"ok": True}, [])
+    assert read_trajectory(state_dir) == ({"ok": True}, [])
     linked = tmp_path / "linked"
     linked.symlink_to(state_dir)
-    assert _read_trajectory(linked) == (None, [])
+    assert read_trajectory(linked) == (None, [])
+
+
+GP_WRITES = (
+    "mkdir -p .gp\n"
+    "echo '{\"seen\": true}' > .gp/state.json\n"
+    'echo \'[{"tool": "t", "args": {}}]\' > .gp/trajectory.json\n'
+)
+#: For each kind, task files whose run leaves .gp/state.json and .gp/trajectory.json in
+#: the workspace (a module solution places them there itself).
+GP_TASKS: dict[str, dict[str, str]] = {
+    "script": {"solution/solve.sh": GP_WRITES},
+    "module": {
+        "solution/solution.py": "X = 1\n",
+        "solution/.gp/state.json": '{"seen": true}\n',
+        "solution/.gp/trajectory.json": '[{"tool": "t", "args": {}}]\n',
+    },
+    "trajectory": {
+        "solution/trajectory.json": '[{"tool": "t", "args": {}}]\n',
+        "support/env.py": (
+            "def initial_state():\n    return {'seen': True}\n\n\n"
+            "TOOLS = {'t': lambda state: None}\n"
+        ),
+    },
+    "data": {"solution/calls.json": "[]\n", "support/run_solution.sh": GP_WRITES},
+}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_gp_state_is_read_for_exactly_the_trajectory_kinds(tmp_path: Path, kind: str) -> None:
+    """The adapter reads .gp state and calls for the kinds in TRAJECTORY_KINDS, no others.
+
+    The repair checker reads .gp state for the same tuple, so this pins the two to one
+    behavior: change which kinds the adapter reads, and this fails until the tuple, and
+    with it the checker, follows.
+    """
+    assert set(GP_TASKS) == set(KINDS) and set(TRAJECTORY_KINDS) < set(KINDS)
+    d = tmp_path / "bench" / kind
+    entry = '[solution]\nentry = "solve.sh"\n' if kind == "script" else ""
+    toml = f'id = "{kind}"\nkind = "{kind}"\n{entry}[grader]\nentry = "grade.sh"\n'
+    files = {"task.toml": toml, "instruction.md": "x\n", "grader/grade.sh": "true\n"}
+    for rel, text in {**files, **GP_TASKS[kind]}.items():
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_text(text)
+    task = ToybenchAdapter().load_one(d, benchmark="bench")
+    ex = ToybenchAdapter().execute(task, task.reference_solution, LocalSandbox())
+    assert ex.grade.passed, ex.grade.stderr + ex.outcome.stderr
+    reads_state = kind in TRAJECTORY_KINDS
+    assert (ex.outcome.state == {"seen": True}) is reads_state, ex.outcome.state
+    assert [c["tool"] for c in ex.outcome.trajectory] == (["t"] if reads_state else [])
+    assert not any(p.startswith(".gp/") for p in ex.outcome.files)
 
 
 def test_third_party_task_cannot_claim_trusted_local(tmp_path: Path) -> None:

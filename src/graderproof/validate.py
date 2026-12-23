@@ -165,10 +165,6 @@ def clip(text: str, limit: int = MAX_TEXT) -> str:
     return text if len(text) <= limit else text[:limit] + f"\n[... {len(text) - limit} more chars]"
 
 
-_clip = clip
-"""The former private name, kept while rootcause.py and a test still import it."""
-
-
 def review_validator(served_by: str) -> str:
     """Validator name of a model review answered by ``served_by`` (``backend:model``)."""
     return f"model:{served_by}/{REVIEW_PROMPT_VERSION}"

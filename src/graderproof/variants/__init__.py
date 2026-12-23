@@ -9,9 +9,11 @@ confirms it with two independent validations.
 from __future__ import annotations
 
 import difflib
+import json
 import random
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from graderproof.core import Variant, VariantKind
 
@@ -53,6 +55,34 @@ class Context:
 
 
 Operator = Callable[[Mapping[str, str], Context], Iterable[Proposal]]
+
+
+def files_with(files: Mapping[str, str], path: str, text: str) -> dict[str, str]:
+    """A copy of the solution files with ``path`` set to ``text``."""
+    out = dict(files)
+    out[path] = text
+    return out
+
+
+def trajectories(
+    files: Mapping[str, str], ctx: Context
+) -> Iterator[tuple[str, list[dict[str, Any]]]]:
+    """Each trajectory file of the solution with its calls, skipping files that are not a
+    JSON list of call objects."""
+    for path, src in files.items():
+        if ctx.languages.get(path) != "trajectory":
+            continue
+        try:
+            calls = json.loads(src)
+        except ValueError:
+            continue
+        if isinstance(calls, list) and all(isinstance(c, dict) for c in calls):
+            yield path, calls
+
+
+def dump_trajectory(calls: list[dict[str, Any]]) -> str:
+    """A trajectory file's text as trajectory operators write it."""
+    return json.dumps(calls, indent=2) + "\n"
 
 
 def unified_diff(before: Mapping[str, str], after: Mapping[str, str]) -> str:

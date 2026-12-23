@@ -52,6 +52,9 @@ from graderproof.sandbox import Limits, Sandbox
 from graderproof.spec import Outcome, probe_key
 
 KINDS = ("script", "module", "trajectory", "data")
+TRAJECTORY_KINDS = ("trajectory", "data")
+"""Kinds whose outcome includes ``.gp/state.json`` and ``.gp/trajectory.json``, read by
+:func:`read_trajectory` (the repair checker reads them for the same kinds)."""
 MAX_FILE_BYTES = 1_000_000
 STATE_DIR = ".gp"
 
@@ -250,8 +253,8 @@ class ToybenchAdapter:
             )
             stdout, stderr = res.stdout, res.stderr
             status, timed_out = res.exit_status, res.timed_out
-            if kind in ("trajectory", "data"):
-                state, trajectory = _read_trajectory(ws / STATE_DIR)
+            if kind in TRAJECTORY_KINDS:
+                state, trajectory = read_trajectory(ws / STATE_DIR)
         files = snapshot(ws)
         probe_ws = root / "probe_ws"
         shutil.copytree(ws, probe_ws, symlinks=True)
@@ -316,7 +319,12 @@ class ToybenchAdapter:
         return {str(k): dict(v) for k, v in data.items() if isinstance(v, dict)}
 
 
-def _read_trajectory(state_dir: Path) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+def read_trajectory(state_dir: Path) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Final state and tool calls from a ``.gp`` directory, read without following links.
+
+    A linked directory gives ``(None, [])``; a state that is not an object is None, and
+    trajectory entries that are not objects are dropped.
+    """
     if state_dir.is_symlink():
         return None, []
     state = read_json_nofollow(state_dir / "state.json")
