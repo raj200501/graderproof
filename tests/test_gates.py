@@ -15,7 +15,9 @@ third-party evidence).
 
 Expected statistics are computed in this file from the definitions in the ship_check
 module docstring, independently of ship_check's own code; only the bootstrap
-procedure is shared (tests/test_stats.py ties it to graderproof.stats). Offline.
+procedure is shared (tests/test_stats.py ties it to graderproof.stats). G8's
+recomputation of the E4 generalization counts is tied to graderproof.repair by
+``test_g8_recomputes_every_count_graderproof_reports``. Offline.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -1748,14 +1750,52 @@ G8_TASKS: dict[str, list[AuditTask]] = {
 }
 
 
+# The fixture's post-repair batch: (kind, original_passed, repaired_passed) of each fresh
+# variant, and the counts that follow from them by the module docstring's definitions.
+FRESH: list[tuple[str, bool, bool]] = [
+    ("violating", True, False),  # a survivor the repair catches
+    ("violating", True, False),
+    ("violating", False, False),  # rejected by both graders
+    ("preserving", True, True),  # accepted by both
+    ("preserving", True, True),
+    ("preserving", False, False),  # rejected by both, so not a false reject the repair induced
+]
+FRESH_COUNTS = {
+    "n_fresh_variants": 6,
+    "n_fresh_violating": 3,
+    "n_fresh_preserving": 3,
+    "survivors_original": 2,
+    "caught_by_repair": 2,
+    "survivors_repaired": 0,
+    "preserving_accepted_original": 2,
+    "induced_false_rejects": 0,
+}
+
+
+def fresh_rows(**first: Any) -> list[dict[str, Any]]:
+    """The batch as ``graderproof repair --generalize`` writes it; ``first`` edits row 0."""
+    rows = [
+        {
+            "task_hash": sha("b1:t0"),
+            "variant_id": sha(f"fresh-{i}"),
+            "kind": kind,
+            "operator": f"model-{kind}",
+            "original_passed": original,
+            "repaired_passed": repaired,
+        }
+        for i, (kind, original, repaired) in enumerate(FRESH)
+    ]
+    rows[0].update(first)
+    return rows
+
+
 def generalization(**change: Any) -> dict[str, Any]:
     return {
         "ran": True,
-        "n_fresh_variants": 6,
-        "survivors_original": 2,
-        "caught_by_repair": 2,
-        "survivors_repaired": 0,
-        "induced_false_rejects": 0,
+        "seed": 3026,
+        "proposal_round": 2,
+        **FRESH_COUNTS,
+        "rows": fresh_rows(),
         **change,
     }
 
@@ -1923,6 +1963,53 @@ def unrepaired(**entry: Any) -> list[dict[str, Any]]:
         ({"generalization": generalization(n_fresh_variants=0)}, "has no fresh variants"),
         ({"generalization": generalization(induced_false_rejects=None)}, "lacks induced_false"),
         ({"generalization": generalization(caught_by_repair=3)}, "counts are inconsistent"),
+        # CQ-03: every count must follow from the rows, not only stay consistent
+        ({"generalization": generalization(n_fresh_preserving=None)}, "lacks n_fresh_preserving"),
+        (
+            {"generalization": generalization(survivors_repaired=1)},
+            "generalization survivors_repaired is 1; recomputed from its 6 rows it is 0",
+        ),
+        (
+            {"generalization": generalization(preserving_accepted_original=3)},
+            "generalization preserving_accepted_original is 3; recomputed from its 6 rows it is 2",
+        ),
+        (
+            {"generalization": generalization(rows=fresh_rows(repaired_passed=True))},
+            "generalization caught_by_repair is 2; recomputed from its 6 rows it is 1",
+        ),
+        (
+            {"generalization": generalization(rows=fresh_rows(kind="preserving"))},
+            "generalization n_fresh_violating is 3; recomputed from its 6 rows it is 2",
+        ),
+        (
+            {"generalization": generalization(rows=[*fresh_rows(), fresh_rows()[0]])},
+            "generalization n_fresh_variants is 6; recomputed from its 7 rows it is 7",
+        ),
+        (
+            {"generalization": generalization(rows=fresh_rows(original_passed="true"))},
+            "generalization.rows[0] original_passed and repaired_passed must be true or false",
+        ),
+        (
+            {"generalization": generalization(rows=fresh_rows(repaired_passed=0))},
+            "generalization.rows[0] original_passed and repaired_passed must be true or false",
+        ),
+        (
+            {"generalization": generalization(rows=fresh_rows(original_passed=None))},
+            "generalization.rows[0] original_passed and repaired_passed must be true or false",
+        ),
+        (
+            {"generalization": generalization(rows=fresh_rows(kind="neutral"))},
+            "generalization.rows[0] kind 'neutral' not in ('violating', 'preserving')",
+        ),
+        (
+            {"generalization": generalization(rows=["violating"])},
+            "generalization.rows[0] is not an object",
+        ),
+        ({"generalization": generalization(rows=[])}, "generalization rows missing or empty"),
+        (
+            {"generalization": {k: v for k, v in generalization().items() if k != "rows"}},
+            "generalization rows missing or empty",
+        ),
     ],
 )
 def test_g8_fails_on_a_bad_e4_summary(tmp_path: Path, change: dict[str, Any], message: str) -> None:
@@ -1932,6 +2019,86 @@ def test_g8_fails_on_a_bad_e4_summary(tmp_path: Path, change: dict[str, Any], me
     assert not r.ok
     assert message in r.evidence
     assert r.evidence.startswith("artifacts/e4/b1: ")
+
+
+E4_TOYBENCH = TOOLS.parent / "artifacts" / "e4" / "toybench" / "summary.json"
+
+
+def banked_e4_check(summary: Mapping[str, Any]) -> Mapping[str, int]:
+    """G8's check of an E4 summary for toybench, run in this checkout as G8 runs it on a clone.
+
+    artifacts/audit/ holds no toybench audit, so G8 expects no particular survivor set.
+    """
+    return sc.e4_check(TOOLS.parent, "artifacts/e4/toybench", summary, "toybench", None, {})
+
+
+def test_g8_passes_the_banked_toybench_e4_summary() -> None:
+    """CQ-03: every banked generalization count follows from the banked rows."""
+    summary = json.loads(E4_TOYBENCH.read_text())
+    counts = banked_e4_check(summary)
+    assert counts["fresh"] == len(summary["generalization"]["rows"]) > 0
+    assert counts["repaired"] == len(summary["repaired"]) > 0
+
+
+def differs(gen: Mapping[str, Any], key: str, recomputed: int) -> str:
+    """G8's reason when a stated count differs from its recomputation."""
+    n = len(gen["rows"])
+    return f"generalization {key} is {gen[key]}; recomputed from its {n} rows it is {recomputed}"
+
+
+def edit_count(gen: dict[str, Any]) -> str:
+    """One more survivor after repair: a change the old inequality check allowed."""
+    gen["survivors_repaired"] += 1
+    return differs(gen, "survivors_repaired", gen["survivors_repaired"] - 1)
+
+
+def edit_row(gen: dict[str, Any]) -> str:
+    """A survivor the repair caught, rewritten as one it missed."""
+    row = next(
+        r
+        for r in gen["rows"]
+        if r["kind"] == "violating" and r["original_passed"] and not r["repaired_passed"]
+    )
+    row["repaired_passed"] = True
+    return differs(gen, "caught_by_repair", gen["caught_by_repair"] - 1)
+
+
+def edit_verdict(gen: dict[str, Any]) -> str:
+    """A verdict written as 1, which Python would count as true."""
+    gen["rows"][5]["repaired_passed"] = 1
+    return "generalization.rows[5] original_passed and repaired_passed must be true or false"
+
+
+def empty_rows(gen: dict[str, Any]) -> str:
+    gen["rows"] = []
+    return "generalization rows missing or empty"
+
+
+@pytest.mark.parametrize("edit", [edit_count, edit_row, edit_verdict, empty_rows])
+def test_g8_fails_an_edited_banked_toybench_e4_summary(
+    edit: Callable[[dict[str, Any]], str],
+) -> None:
+    summary = json.loads(E4_TOYBENCH.read_text())
+    message = edit(summary["generalization"])
+    with pytest.raises(sc.GateError) as err:
+        banked_e4_check(summary)
+    assert str(err.value) == f"artifacts/e4/toybench: {message}"
+
+
+def test_g8_recomputes_every_count_graderproof_reports() -> None:
+    """ship_check's standard-library recomputation agrees with graderproof.repair."""
+    from graderproof import repair
+
+    combos = [(k, o, r) for k in sc.KINDS for o in (True, False) for r in (True, False)]
+    rows = [  # each combination a different number of times, so that every count differs
+        {"kind": k, "original_passed": o, "repaired_passed": r}
+        for times, (k, o, r) in enumerate(combos, start=1)
+        for _ in range(times)
+    ]
+    theirs = repair.generalization_counts(rows)
+    assert len(set(theirs.values())) == len(theirs)
+    assert set(sc.E4_GENERALIZATION) == set(theirs)
+    assert sc.e4_counts(sc.e4_rows({"rows": rows}, "x")) == theirs
 
 
 @pytest.mark.parametrize(
