@@ -21,6 +21,7 @@ def chart(
     axis_label: str | None = "share",
     tick_format: str | None = "{:.0%}",
     width: int = svgchart.WIDTH,
+    reference: tuple[float, str] | None = None,
 ) -> str:
     """The sample chart (synthetic values), with overrides."""
     return svgchart.horizontal_bars(
@@ -30,6 +31,7 @@ def chart(
         domain=domain,
         axis_label=axis_label,
         tick_format=tick_format,
+        reference=reference,
         width=width,
     )
 
@@ -153,3 +155,14 @@ def test_horizontal_bars_layout_options() -> None:
     for title in ("", "a\nb", "x" * 90):
         with pytest.raises(ValueError, match="must be one line"):
             svgchart.horizontal_bars("t", title, BARS)
+
+
+def test_horizontal_bars_reference_line() -> None:
+    svg = chart(reference=(0.9, "preregistered target"))
+    assert 'stroke-dasharray="4 3"' in svg and ">preregistered target</text>" in svg
+    assert "; dashed line: preregistered target." in svg
+    assert "stroke-dasharray" not in chart()
+    with pytest.raises(ValueError, match="outside the domain"):
+        chart(reference=(1.5, "target"))
+    with pytest.raises(ValueError, match="one short line"):
+        chart(reference=(0.5, ""))

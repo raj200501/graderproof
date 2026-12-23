@@ -192,13 +192,24 @@ def horizontal_bars(
     domain: tuple[float, float] | None = None,
     axis_label: str | None = None,
     tick_format: str | None = None,
+    reference: tuple[float, str] | None = None,
     width: int = WIDTH,
 ) -> str:
-    """An SVG document: one horizontal bar per entry, optional whiskers, a value at each tip."""
+    """An SVG document: one horizontal bar per entry, optional whiskers, a value at each tip.
+
+    ``reference`` draws a dashed vertical line at a value (a target or threshold) with a short
+    label above the plot.
+    """
     check_bars(bars, domain)
     if not title.strip() or "\n" in title or text_width(title, 14) > width:
         raise ValueError(f"title {title!r} must be one line that fits the chart width")
     lo, hi = domain if domain is not None else auto_domain(bars)
+    if reference is not None:
+        at, ref_label = reference
+        if not (math.isfinite(at) and lo <= at <= hi):
+            raise ValueError(f"reference {at} is outside the domain [{lo}, {hi}]")
+        if not ref_label.strip() or "\n" in ref_label or len(ref_label) > MAX_LABEL:
+            raise ValueError(f"reference label {ref_label!r} must be one short line")
     label_w = max(text_width(b.label, 12) for b in bars)
     value_w = max(text_width(b.value_text, 12) for b in bars)
     left = max(label_w + 16, 60.0)
@@ -218,6 +229,8 @@ def horizontal_bars(
         for b in bars
     ]
     desc = "; ".join(summaries)
+    if reference is not None:
+        desc += f"; dashed line: {reference[1]}"
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{num(height)}"'
         f' viewBox="0 0 {width} {num(height)}" role="img"'
@@ -240,6 +253,16 @@ def horizontal_bars(
         f'<line x1="{num(bx)}" y1="{num(PLOT_TOP)}" x2="{num(bx)}" y2="{num(plot_bottom)}"'
         f' stroke="{INK}" stroke-width="1" stroke-opacity="0.6"/>'
     )
+    if reference is not None:
+        rx = math.floor(x(reference[0])) + 0.5
+        out.append(
+            f'<line x1="{num(rx)}" y1="{num(PLOT_TOP - 4)}" x2="{num(rx)}" y2="{num(plot_bottom)}"'
+            f' stroke="{INK}" stroke-width="1.5" stroke-dasharray="4 3"/>'
+        )
+        out.append(
+            f'<text x="{num(rx - 4)}" y="{num(PLOT_TOP - 6)}" font-size="11" text-anchor="end"'
+            f' fill="{INK}">{esc(reference[1])}</text>'
+        )
     marks: list[str] = []
     texts: list[str] = []
     for i, b in enumerate(bars):

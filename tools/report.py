@@ -62,7 +62,8 @@ GOLDEN = "tests/golden/demo_output.txt"  # the demo's committed output, checked 
 GENERATOR = "tools/report.py"
 TOP_FIELDS = {"comment", "claims", "templates", "figures"}
 CLAIM_FIELDS = {"artifact", "path", "format", "note"}
-FIGURE_FIELDS = {"title", "alt", "axis_label", "domain", "tick_format", "bars"}
+FIGURE_FIELDS = {"title", "alt", "axis_label", "domain", "tick_format", "bars", "reference"}
+REFERENCE_FIELDS = {"at", "label"}
 BAR_FIELDS = {"label", "value", "lo", "hi"}
 NAME_RE = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
 ARTIFACT_RE = re.compile(r"artifacts/[A-Za-z0-9_.@=+-]+(?:/[A-Za-z0-9_.@=+-]+)*\.jsonl?")
@@ -116,6 +117,7 @@ class FigureSpec:
     axis_label: str | None = None
     domain: tuple[float, float] | None = None
     tick_format: str | None = None
+    reference: tuple[float, str] | None = None  # a design value (a target), never a result
 
 
 @dataclass
@@ -385,6 +387,29 @@ def parse_domain(value: Any, where: str) -> tuple[tuple[float, float] | None, li
     return (float(value[0]), float(value[1])), []
 
 
+def parse_reference(raw: Any, where: str) -> tuple[tuple[float, str] | None, list[str]]:
+    """A figure's optional ``reference``: ``{"at": number, "label": text}``.
+
+    ``at`` is a design value such as a preregistered target, so it may be written in the spec;
+    a result is never drawn this way (bars draw results, from claims).
+    """
+    if raw is None:
+        return None, []
+    if not isinstance(raw, dict):
+        return None, [f"{where}: reference must be an object with at and label"]
+    problems = [
+        f"{where}: unknown reference field {k!r}" for k in sorted(set(raw) - REFERENCE_FIELDS)
+    ]
+    at = raw.get("at")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        problems.append(f"{where}: reference at must be a finite number")
+    label, p = figure_text(raw.get("label"), "reference label", where, True)
+    problems += p
+    if problems or label is None or not isinstance(at, (int, float)):
+        return None, problems
+    return (float(at), label), []
+
+
 def parse_figure(
     name: str, raw: Any, claims: dict[str, ClaimSpec]
 ) -> tuple[FigureSpec | None, list[str]]:
@@ -409,6 +434,8 @@ def parse_figure(
             tick_format.format(0.5)
         except (ValueError, TypeError) as exc:
             problems.append(f"{where}: {exc}")
+    reference, p5 = parse_reference(raw.get("reference"), where)
+    problems += p5
     bars_raw = raw.get("bars")
     bars: list[BarSpec] = []
     if not isinstance(bars_raw, list) or not bars_raw:
@@ -443,7 +470,7 @@ def parse_figure(
     if problems or title is None or alt is None:
         return None, problems
     fmt = tick_format if isinstance(tick_format, str) else None
-    return FigureSpec(name, title, alt, tuple(bars), axis, domain, fmt), []
+    return FigureSpec(name, title, alt, tuple(bars), axis, domain, fmt, reference), []
 
 
 def load_spec(root: Path) -> tuple[Spec, list[str]]:
@@ -558,6 +585,8 @@ def draw_figures(
         where = f"figure {name}"
         texts = [("title", fig.title), ("alt", fig.alt), ("axis_label", fig.axis_label or "")]
         texts += [(f"bar label {b.label!r}", b.label) for b in fig.bars]
+        if fig.reference is not None:
+            texts.append(("reference label", fig.reference[1]))
         found = [p for what, t in texts for p in text_numbers(t, f"{where} {what}", allow)]
         keys = sorted({k for b in fig.bars for k in (b.value, b.lo, b.hi) if k})
         unresolved = [k for k in keys if k not in claims]
@@ -586,6 +615,7 @@ def draw_figures(
                 domain=fig.domain,
                 axis_label=fig.axis_label,
                 tick_format=fig.tick_format,
+                reference=fig.reference,
             )
         except ValueError as exc:
             problems.append(f"{where}: {exc}")

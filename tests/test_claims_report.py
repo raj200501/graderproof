@@ -212,7 +212,11 @@ def test_parse_figure() -> None:
     plain = {"title": "T", "alt": "A", "bars": [{"label": "L", "value": "example.rate"}]}
     fig, problems = report.parse_figure("plain", plain, known)
     assert fig is not None and fig.alt == "A" and fig.bars[0].lo is None
-    assert fig.tick_format is None and fig.axis_label is None
+    assert fig.tick_format is None and fig.axis_label is None and fig.reference is None
+    fig, problems = report.parse_figure(
+        "ref", {**plain, "reference": {"at": 0.9, "label": "target"}}, known
+    )
+    assert problems == [] and fig is not None and fig.reference == (0.9, "target")
     bar: dict[str, Any] = {"label": "L", "value": "example.rate"}
     cases: list[tuple[str, Any, str]] = [
         ("Bad Name", plain, "names are lowercase"),
@@ -231,6 +235,11 @@ def test_parse_figure() -> None:
         ("f", {**plain, "bars": [{**bar, "value": "nope"}]}, "value must name a declared claim"),
         ("f", {**plain, "bars": [{**bar, "lo": "example.rate_lo"}]}, "give both lo and hi"),
         ("f", {**plain, "bars": [{**bar, "lo": "x", "hi": "y"}]}, "lo and hi must name declared"),
+        ("f", {**plain, "reference": 0.9}, "reference must be an object"),
+        ("f", {**plain, "reference": {"at": "x", "label": "t"}}, "at must be a finite number"),
+        ("f", {**plain, "reference": {"at": True, "label": "t"}}, "at must be a finite number"),
+        ("f", {**plain, "reference": {"at": 0.5}}, "reference label must be a non-empty"),
+        ("f", {**plain, "reference": {"at": 0.5, "label": "t", "c": 1}}, "unknown reference"),
     ]
     for name, raw, message in cases:
         fig, problems = report.parse_figure(name, raw, known)
@@ -588,3 +597,13 @@ def test_render_inlines_a_golden_block_in_a_text_fence() -> None:
     assert problems and "no block" in problems[0]
     _, problems = report.render("{{golden:demo:alpha}}\n", "t.md.in", "o.md", spec, {}, {}, None)
     assert problems
+
+
+def test_e0_figure_target_line_is_the_gate_threshold() -> None:
+    """The dashed line on the E0 headline figure is G5's preregistered threshold."""
+    import ship_check
+
+    spec, problems = report.load_spec(Path(__file__).resolve().parent.parent)
+    assert problems == []
+    ref = spec.figures["e0-headline"].reference
+    assert ref is not None and ref[0] == ship_check.E0_MIN

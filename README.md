@@ -12,7 +12,7 @@ Every benchmark score and every RL reward passes through a grader, so a grader's
 
 **Tool validity first (E0, synthetic).** Before any public audit, graderproof was scored on project-written tasks with planted grader weaknesses, under a preregistration: recall 0.81<!--claim:e0.recall--> (95% CI 0.68<!--claim:e0.recall_lo--> to 0.93<!--claim:e0.recall_hi-->), short of its preregistered 0.90 target and reported as a negative result, at precision 0.93<!--claim:e0.precision--> (95% CI 0.82<!--claim:e0.precision_lo--> to 1.00<!--claim:e0.precision_hi-->), which met it.
 
-![Recall and precision of graderproof on the planted toybench weaknesses, with 95% CI bootstrap intervals](docs/figures/e0-headline.svg)
+![Recall and precision of graderproof on the planted toybench weaknesses, with 95% CI bootstrap intervals; a dashed line marks the preregistered target](docs/figures/e0-headline.svg)
 
 | Experiment | Question | Result | Status |
 |---|---|---|---|
