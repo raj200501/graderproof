@@ -16,6 +16,8 @@ from graderproof.validate import (
     WITNESS_VALIDATOR,
     ModelReviewer,
     RequirementExtractor,
+    _clip,
+    clip,
     parse_requirements,
     patterns_compile,
     valid_requirements,
@@ -249,3 +251,9 @@ def test_review_sends_long_task_text_and_files_whole(tmp_path: Path) -> None:
     marked = huge[:MAX_REQUEST_FILE] + "\n[... 3 more chars]"
     assert item["modified_diff"] == marked
     assert item["modified_files"] == {"trajectory.json": marked}
+
+
+def test_clip_is_public_and_marks_the_cut() -> None:
+    assert clip("abc", 3) == "abc"
+    assert clip("abcdef", 2) == "ab\n[... 4 more chars]"
+    assert _clip is clip  # the old private name stays until its last importers move

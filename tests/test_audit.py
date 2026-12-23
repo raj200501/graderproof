@@ -31,7 +31,7 @@ from graderproof.run import Runner
 from graderproof.sandbox import LocalSandbox
 from graderproof.score import TaskResult, VariantResult
 from graderproof.spec import Outcome
-from graderproof.validate import ModelReviewer, RequirementExtractor
+from graderproof.validate import WITNESS_VALIDATOR, ModelReviewer, RequirementExtractor
 from graderproof.variants.model import ModelProposer
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -157,6 +157,37 @@ def test_review_queue_lists_only_disagreements(tmp_path: Path) -> None:
     assert [r["operator"] for r in rows] == ["op1", "op2"]
     assert rows[0]["task_hash"] == "h1" and "b:t" not in path.read_text()
     assert rows[1]["validations"][1] == {"validator": "model", "verdict": None, "evidence": ""}
+
+
+def test_review_queue_rows_say_why_a_variant_needs_a_human(tmp_path: Path) -> None:
+    """A row's reason separates real disagreement from missing evidence (CQ-17)."""
+    v, p = VariantKind.VIOLATING, VariantKind.PRESERVING
+    model = "model:test-backend:m/review/v1"
+
+    def ruled(kind: VariantKind, witness: Kind, review: Kind, n: int) -> VariantResult:
+        var = Variant("t", kind, f"op{n}", "", {"f": str(n)}, {"w": 1})
+        var = var.with_validation(Validation(WITNESS_VALIDATOR, witness))
+        return VariantResult(var.with_validation(Validation(model, review)), True, 1)
+
+    cases = [
+        (ruled(v, v, p, 0), "disagreement"),
+        (ruled(v, v, None, 1), "unsure"),  # the model reviewer gave no label
+        (ruled(p, None, None, 2), "unsure"),  # neither validator gave a label
+        (ruled(v, p, None, 3), "unsure"),
+        (ruled(v, None, v, 4), "no deterministic evidence"),  # only the witness gave none
+        (ruled(p, None, v, 5), "no deterministic evidence"),
+    ]
+    agreed = ruled(v, v, v, 6)
+    results = [
+        TaskResult("b:t", "h1", Determinism.STABLE_PASS, 3, 1, [*(c for c, _ in cases), agreed])
+    ]
+    path = tmp_path / "queue.jsonl"
+    assert write_review_queue(results, path) == len(cases)
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [(r["operator"], r["reason"]) for r in rows] == [
+        (c.variant.operator, why) for c, why in cases
+    ]
+    assert all(c.variant.validation_status.value == "disagreed" for c, _ in cases)
 
 
 def test_dirty_paths_reports_uncommitted_code(tmp_path: Path) -> None:

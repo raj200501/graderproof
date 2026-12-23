@@ -12,7 +12,6 @@ from graderproof.spec import (
     evaluate,
     holds,
     json_pointer,
-    load_requirements,
     normalize,
     parse_json,
     probe_key,
@@ -151,7 +150,6 @@ def test_requirement_round_trip_and_probes() -> None:
     assert probes_of([req, req]) == [probe]
     ok, results = holds(req, Outcome(probes={probe_key(probe): {"ok": True, "value": 2}}))
     assert ok and results[0].passed
-    assert load_requirements({"requirements": [req.to_dict()]}) == [req]
     with pytest.raises(ValueError):
         Requirement("R2", "x", ())
     with pytest.raises(ValueError):

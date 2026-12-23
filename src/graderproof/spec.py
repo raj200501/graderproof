@@ -375,8 +375,3 @@ def holds(
     """Whether every check of ``req`` passes on ``outcome``."""
     results = [evaluate(c, outcome, reference) for c in req.checks]
     return all(r.passed for r in results), results
-
-
-def load_requirements(data: Mapping[str, Any]) -> list[Requirement]:
-    """Requirements from a ``{"requirements": [...]}`` document."""
-    return [Requirement.from_dict(r) for r in data.get("requirements", [])]

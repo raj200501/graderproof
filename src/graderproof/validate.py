@@ -35,11 +35,11 @@ MAX_TEXT = 4000
 MAX_REQUEST_FILE = 32_000
 """Longest file or diff that review and root-cause requests carry whole: the reference
 and changed solution files and the diff of a review item, and the grader files and the
-diff of a root-cause item. :func:`_clip` cuts a longer one and marks the cut. Task text
+diff of a root-cause item. :func:`clip` cuts a longer one and marks the cut. Task text
 is never cut (DECISIONS.md D38)."""
 MAX_OUTCOME_FILE = 32_000
 """Longest reference outcome file that a requirement-extraction request carries whole;
-:func:`_clip` cuts a longer one and marks the cut."""
+:func:`clip` cuts a longer one and marks the cut."""
 
 REVIEW_INSTRUCTIONS = """\
 You review modified solutions to software tasks. For each item you get the task text,
@@ -160,8 +160,13 @@ def witness_hash(witness: Mapping[str, Any] | None) -> str | None:
     return None if witness is None else sha256_text(canonical_json(dict(witness)))
 
 
-def _clip(text: str, limit: int = MAX_TEXT) -> str:
+def clip(text: str, limit: int = MAX_TEXT) -> str:
+    """``text`` cut to ``limit`` characters, with a marker that says how many were cut."""
     return text if len(text) <= limit else text[:limit] + f"\n[... {len(text) - limit} more chars]"
+
+
+_clip = clip
+"""The former private name, kept while rootcause.py and a test still import it."""
 
 
 @dataclass
@@ -184,7 +189,7 @@ class ModelReviewer:
         :data:`MAX_REQUEST_FILE` characters.
         """
         changed = {
-            p: _clip(t, MAX_REQUEST_FILE)
+            p: clip(t, MAX_REQUEST_FILE)
             for p, t in variant.files.items()
             if task.reference_solution.get(p) != t
         }
@@ -192,9 +197,9 @@ class ModelReviewer:
             "id": variant.id,
             "task_text": task.instructions,
             "reference_solution": {
-                p: _clip(t, MAX_REQUEST_FILE) for p, t in task.reference_solution.items()
+                p: clip(t, MAX_REQUEST_FILE) for p, t in task.reference_solution.items()
             },
-            "modified_diff": _clip(variant.diff, MAX_REQUEST_FILE),
+            "modified_diff": clip(variant.diff, MAX_REQUEST_FILE),
             "modified_files": changed,
         }
 
@@ -237,13 +242,13 @@ class RequirementExtractor:
             "id": task.key_hash,
             "kind": str(env.get("kind", "")),
             "task_text": task.instructions,
-            "reference_solution": {p: _clip(t) for p, t in task.reference_solution.items()},
+            "reference_solution": {p: clip(t) for p, t in task.reference_solution.items()},
             "initial_workspace": {
-                p: _clip(t, 1000) for p, t in env.get("workspace_files", {}).items()
+                p: clip(t, 1000) for p, t in env.get("workspace_files", {}).items()
             },
             "reference_outcome": {
-                "files": {p: _clip(t, MAX_OUTCOME_FILE) for p, t in reference.files.items()},
-                "stdout": _clip(reference.stdout, 2000),
+                "files": {p: clip(t, MAX_OUTCOME_FILE) for p, t in reference.files.items()},
+                "stdout": clip(reference.stdout, 2000),
                 "exit_status": reference.exit_status,
                 "trajectory": [dict(c) for c in reference.trajectory][:50],
                 "state": json.loads(json.dumps(reference.state))

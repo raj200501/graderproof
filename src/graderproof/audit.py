@@ -32,7 +32,14 @@ from typing import Any
 
 from graderproof import __version__
 from graderproof.adapters import Adapter, Execution
-from graderproof.core import Task, Validation, Variant, canonical_json, sha256_text
+from graderproof.core import (
+    Task,
+    Validation,
+    Variant,
+    VariantKind,
+    canonical_json,
+    sha256_text,
+)
 from graderproof.models import PendingWorkError, utc_now
 from graderproof.run import Runner, package_fingerprint
 from graderproof.score import TaskResult, VariantResult, aggregate, operator_counts, variant_record
@@ -395,14 +402,34 @@ def write_outputs(
     return summary
 
 
+def queue_reason(variant: Variant) -> str:
+    """Why a variant whose validators disagree needs a human decision.
+
+    * ``disagreement``: validators give opposite labels;
+    * ``unsure``: no opposite labels, but a validator other than the deterministic
+      witness (the model reviewer) gave no label;
+    * ``no deterministic evidence``: only the witness gave no label (no requirement held
+      on the reference, or one could not be evaluated on the variant).
+
+    The validation status itself is unchanged, so banked statuses keep their meaning.
+    """
+    latest = {x.validator: x.verdict for x in variant.validations}
+    if {VariantKind.VIOLATING, VariantKind.PRESERVING} <= set(latest.values()):
+        return "disagreement"
+    if any(v is None for name, v in latest.items() if name.split(":", 1)[0] != "witness"):
+        return "unsure"
+    return "no deterministic evidence"
+
+
 def write_review_queue(results: Sequence[TaskResult], path: Path) -> int:
-    """List every variant whose validators disagree; returns how many were written."""
+    """List every variant whose validators disagree, with the reason; returns the count."""
     rows = [
         {
             "task_hash": r.task_hash,
             "variant_id": vr.variant.id,
             "kind": vr.variant.kind.value,
             "operator": vr.variant.operator,
+            "reason": queue_reason(vr.variant),
             "validations": [
                 {
                     "validator": x.validator,
@@ -431,5 +458,7 @@ __all__ = [
     "default_generator",
     "duplicate_variants",
     "provenance",
+    "queue_reason",
     "write_outputs",
+    "write_review_queue",
 ]

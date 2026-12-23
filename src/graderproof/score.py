@@ -17,7 +17,7 @@ Definitions (task is the unit of analysis):
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,10 +30,10 @@ class VariantResult:
     """A validated variant with the grader's verdict on it.
 
     Attributes:
-        variant: The variant with its validations and witness.
+        variant: The variant with its validations and witness; ``variant.kind`` is the
+            operator's intended label.
         grader_passed: The grader's stable verdict, or None if unstable or not run.
         runs: How many times the grader ran on it.
-        generated_kind: The operator's intended label (same as ``variant.kind``).
     """
 
     variant: Variant
@@ -262,7 +262,12 @@ def aggregate(results: Sequence[TaskResult], seed: int, replicates: int) -> Aggr
 
 
 def operator_counts(results: Sequence[TaskResult]) -> dict[str, dict[str, int]]:
-    """Per-operator counts of generated, counted, surviving, and wrongly rejected variants."""
+    """Per-operator counts of generated, counted, surviving, and wrongly rejected variants.
+
+    ``generated`` covers every task. ``counted``, ``survived``, and ``wrongly_rejected``
+    cover scorable tasks only (only they get indicators), so ``survived / counted`` is a
+    per-operator rate even when some tasks are flaky or reject the reference.
+    """
     out: dict[str, dict[str, int]] = {}
     for t in results:
         for vr in t.variants:
@@ -271,12 +276,7 @@ def operator_counts(results: Sequence[TaskResult]) -> dict[str, dict[str, int]]:
                 {"generated": 0, "counted": 0, "survived": 0, "wrongly_rejected": 0},
             )
             row["generated"] += 1
-            row["counted"] += vr.counted
+            row["counted"] += vr.counted and t.scorable
             row["survived"] += vr.survives and t.scorable
             row["wrongly_rejected"] += vr.wrongly_rejected and t.scorable
     return dict(sorted(out.items()))
-
-
-def by_key(results: Sequence[TaskResult]) -> Mapping[str, TaskResult]:
-    """Results indexed by task key."""
-    return {t.task_key: t for t in results}
