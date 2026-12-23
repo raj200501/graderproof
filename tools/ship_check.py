@@ -117,14 +117,24 @@ Artifact contracts (later iterations may tighten them, never loosen):
 * E4 (G8) ``artifacts/e4/<benchmark>/summary.json`` (``<benchmark>`` is the audit's
   directory name; schema ``graderproof.e4/1``): ``ran``, ``benchmark`` (the audit's
   ``benchmark``), ``repaired [{task_hash, benchmark, public, patch, validation_log}]``,
-  ``unrepaired [{task_hash, reason}]``, ``generalization {ran, n_fresh_variants,
-  survivors_original, caught_by_repair, survivors_repaired, induced_false_rejects,
-  ...}``, ``provenance``. The repaired and unrepaired task hashes are, together and
-  without repeats, exactly the audit's scorable tasks with a surviving variant; every
-  unrepaired entry gives a non-empty reason; a summary with repairs has a
-  generalization batch with ``ran: true``, ``n_fresh_variants > 0``, and consistent
-  non-negative counts. G8 fails when no audit has a surviving variant or no task is
-  repaired anywhere. Public patches and logs are tracked under ``outbound/patches/``;
+  ``unrepaired [{task_hash, reason}]``, ``generalization {ran, rows [{kind,
+  original_passed, repaired_passed, ...}], n_fresh_variants, n_fresh_violating,
+  n_fresh_preserving, survivors_original, caught_by_repair, survivors_repaired,
+  preserving_accepted_original, induced_false_rejects, ...}``, ``provenance``. The
+  repaired and unrepaired task hashes are, together and without repeats, exactly the
+  audit's scorable tasks with a surviving variant; every unrepaired entry gives a
+  non-empty reason; a summary with repairs has a generalization batch with ``ran:
+  true``, ``n_fresh_variants > 0``, and consistent non-negative counts, each equal to
+  its recomputation from the batch's non-empty ``rows``. A row is one fresh variant:
+  ``kind`` is ``violating`` or ``preserving``, and ``original_passed`` and
+  ``repaired_passed``, the original and the repaired grader's verdicts, are JSON
+  booleans. n_fresh_variants counts the rows, n_fresh_violating and n_fresh_preserving
+  the rows of each kind; survivors_original = violating rows the original grader
+  passed; caught_by_repair = those the repaired grader failed; survivors_repaired =
+  violating rows the repaired grader passed; preserving_accepted_original = preserving
+  rows the original grader passed; induced_false_rejects = those the repaired grader
+  failed. G8 fails when no audit has a surviving variant or no task is repaired
+  anywhere. Public patches and logs are tracked under ``outbound/patches/``;
   private ones live under ``private/outbound/patches/`` and are listed in
   ``outbound/patches/MANIFEST.json``. A patch and its validation log are different
   files, and every validation log is a JSON object with ``"accepted": true`` and the
@@ -226,11 +236,14 @@ EVIDENCE_SCHEMA = "graderproof.evidence/"  # per-task evidence documents, any ve
 AUDIT_SCHEMA = "graderproof.audit/1"
 TOKEN_CHARS = "A-Za-z0-9_-"
 E4_SCHEMA = "graderproof.e4/1"
-E4_GENERALIZATION = (
+E4_GENERALIZATION = (  # every count graderproof.repair.generalization_counts reports
     "n_fresh_variants",
+    "n_fresh_violating",
+    "n_fresh_preserving",
     "survivors_original",
     "caught_by_repair",
     "survivors_repaired",
+    "preserving_accepted_original",
     "induced_false_rejects",
 )
 AUDIT_MIN_BENCHMARKS = 3
@@ -1995,7 +2008,8 @@ def g8_repair(ctx: Ctx) -> Result:
         f"E4 ran on {len(found)} benchmarks; {total} tasks with surviving variants: "
         f"{counts['repaired']} repaired ({counts['public']} public, {counts['private']} "
         f"private, hashes verified, logs accepted), {counts['unrepaired']} unrepaired with "
-        f"reasons; generalization {counts['fresh']} fresh variants",
+        f"reasons; generalization {counts['fresh']} fresh variants, counts recomputed from "
+        "their rows",
     )
 
 
@@ -2069,24 +2083,88 @@ def e4_check(
             f"(first {extra[0][:12] if extra else ''})",
         )
     if counts["repaired"]:
-        gen = s.get("generalization")
-        need(
-            isinstance(gen, Mapping) and gen.get("ran") is True,
-            f"{where}: no post-repair generalization batch",
-        )
-        assert isinstance(gen, Mapping)
-        for key in E4_GENERALIZATION:
-            need(is_int(gen.get(key)) and gen[key] >= 0, f"{where}: generalization lacks {key}")
-        fresh = int(gen["n_fresh_variants"])
-        need(fresh > 0, f"{where}: the generalization batch has no fresh variants")
-        need(
-            gen["caught_by_repair"] <= gen["survivors_original"] <= fresh
-            and gen["survivors_repaired"] <= fresh
-            and gen["induced_false_rejects"] <= fresh,
-            f"{where}: generalization counts are inconsistent",
-        )
-        counts["fresh"] += fresh
+        counts["fresh"] += e4_generalization(s, where)
     return counts
+
+
+def e4_generalization(s: Mapping[str, Any], where: str) -> int:
+    """Raise :class:`GateError` unless an E4 summary's post-repair batch recomputes.
+
+    The batch must have ``ran: true``, fresh variants, and non-negative, consistent
+    counts that each equal their recomputation from its rows. Returns the batch size.
+    """
+    gen = s.get("generalization")
+    need(
+        isinstance(gen, Mapping) and gen.get("ran") is True,
+        f"{where}: no post-repair generalization batch",
+    )
+    assert isinstance(gen, Mapping)
+    for key in E4_GENERALIZATION:
+        need(is_int(gen.get(key)) and gen[key] >= 0, f"{where}: generalization lacks {key}")
+    fresh = int(gen["n_fresh_variants"])
+    need(fresh > 0, f"{where}: the generalization batch has no fresh variants")
+    need(
+        gen["caught_by_repair"] <= gen["survivors_original"] <= fresh
+        and gen["survivors_repaired"] <= fresh
+        and gen["induced_false_rejects"] <= fresh,
+        f"{where}: generalization counts are inconsistent",
+    )
+    rows = e4_rows(gen, where)
+    for key, want in e4_counts(rows).items():
+        need(
+            gen[key] == want,
+            f"{where}: generalization {key} is {gen[key]}; recomputed from its {len(rows)} "
+            f"rows it is {want}",
+        )
+    return fresh
+
+
+@dataclass(frozen=True)
+class E4Row:
+    """One fresh variant of a post-repair batch, with the original and repaired verdicts."""
+
+    kind: str
+    original: bool
+    repaired: bool
+
+
+def e4_rows(gen: Mapping[str, Any], where: str) -> list[E4Row]:
+    """Validated, non-empty ``rows`` of an E4 generalization batch."""
+    rows: Any = gen.get("rows")
+    need(isinstance(rows, list) and bool(rows), f"{where}: generalization rows missing or empty")
+    out: list[E4Row] = []
+    for i, r in enumerate(rows):
+        at = f"{where}: generalization.rows[{i}]"
+        need(isinstance(r, Mapping), f"{at} is not an object")
+        kind, o, p = r.get("kind"), r.get("original_passed"), r.get("repaired_passed")
+        need(kind in KINDS, f"{at} kind {kind!r} not in {KINDS}")
+        need(
+            isinstance(o, bool) and isinstance(p, bool),
+            f"{at} original_passed and repaired_passed must be true or false",
+        )
+        out.append(E4Row(str(kind), bool(o), bool(p)))
+    return out
+
+
+def e4_counts(rows: Sequence[E4Row]) -> dict[str, int]:
+    """The generalization counts of :data:`E4_GENERALIZATION`, recomputed from the rows.
+
+    A fresh violating variant the original grader passes is a survivor; it is caught when
+    the repaired grader fails it. A fresh preserving variant the original grader passes
+    and the repaired grader fails is a false reject the repair induced.
+    """
+    viol = [r for r in rows if r.kind == "violating"]
+    pres = [r for r in rows if r.kind == "preserving"]
+    return {
+        "n_fresh_variants": len(rows),
+        "n_fresh_violating": len(viol),
+        "n_fresh_preserving": len(pres),
+        "survivors_original": sum(r.original for r in viol),
+        "caught_by_repair": sum(r.original and not r.repaired for r in viol),
+        "survivors_repaired": sum(r.repaired for r in viol),
+        "preserving_accepted_original": sum(r.original for r in pres),
+        "induced_false_rejects": sum(r.original and not r.repaired for r in pres),
+    }
 
 
 def repair_file(
