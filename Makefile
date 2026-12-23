@@ -1,5 +1,7 @@
 # graderproof make targets (docs/BUILD_BRIEF.md section 10.1 step 7).
-# Targets that are not built yet run tools/stub.py and fail, so no gate can pass by accident.
+# Tools run in the project environment that `make setup` creates (uv run), so they get
+# Python 3.11+ and the graderproof package whatever the system python3 is. doctor runs on
+# the system python3 (SYSTEM_PY) because it is meant to work before `make setup`.
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -7,24 +9,25 @@ SHELL := /bin/bash
 
 UV ?= uv
 RUN := $(UV) run --frozen
-PY ?= python3
+PY ?= $(RUN) python
+SYSTEM_PY ?= python3
 
-.PHONY: help setup doctor test lint typecheck ci demo prereg-verify claimcheck freshness \
-	citecheck secrets-scan budget review report reproduce ship-check
+.PHONY: help setup doctor test lint typecheck ci demo verify replay-e0 prereg-verify claimcheck \
+	freshness citecheck secrets-scan budget review report reproduce ship-check
 
 help: ## list targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
 
 setup: ## create the dev environment from uv.lock
 	$(UV) sync --locked
 
 doctor: ## detect Docker, GPU, RAM, disk, claude CLI, local models, sandboxes, free tiers
-	$(PY) tools/doctor.py --apply-caps --json runs/doctor/latest.json
+	$(SYSTEM_PY) tools/doctor.py --apply-caps --json runs/doctor/latest.json
 
 test: ## pytest with line coverage (coverage.json, junit.xml)
 	$(RUN) pytest -q --cov --cov-report=term --cov-report=json:coverage.json --junitxml=junit.xml
 
-lint: ## ruff check, ruff format --check, no em dashes
+lint: ## ruff check, ruff format --check, no em dashes or hype words
 	$(RUN) ruff check .
 	$(RUN) ruff format --check .
 	$(RUN) python tools/style_check.py
@@ -36,6 +39,12 @@ ci: lint typecheck test demo ## everything CI runs
 
 demo: ## offline demo from recorded fixtures (output must equal tests/golden/demo_output.txt)
 	@GRADERPROOF_NO_MODEL_CALLS=1 $(RUN) graderproof demo --check tests/golden/demo_output.txt
+
+verify: ## recompute the headline numbers from banked rows and compare (offline, seconds)
+	@GRADERPROOF_NO_MODEL_CALLS=1 $(PY) tools/verify.py
+
+replay-e0: ## replay the frozen E0 audit offline from its commit and compare (about 8 min)
+	tools/replay_e0.sh
 
 prereg-verify: ## preregistration chain and ordering
 	$(PY) tools/prereg.py verify

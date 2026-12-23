@@ -2805,17 +2805,44 @@ def public_rows_problems(clone: Path) -> list[str]:
     return problems
 
 
+WITHHELD = "needs the maintainer's private/ originals, which are not published by design"
+
+
+def withheld_original(repo: Path, adir: Path) -> str | None:
+    """The private original named in ``PUBLIC_ROWS.json`` when it is absent from ``repo``.
+
+    None when it is present, or when the manifest is unreadable or names a path outside
+    ``private/`` (:func:`publish_rows.verify` reports those).
+    """
+    try:
+        doc = load_json(adir / publish_rows.MANIFEST)
+    except (OSError, ValueError):
+        return None
+    rel = doc.get("private_original") if isinstance(doc, Mapping) else None
+    if not isinstance(rel, str) or publish_rows.private_rel(repo, repo / rel) is None:
+        return None
+    return None if (repo / rel).is_file() else rel
+
+
 def verify_public_rows(repo: Path) -> list[str]:
     """In the origin: each published third-party audit republishes from its private original.
 
     Runs :func:`publish_rows.verify` for every third-party audit directory that has a
     ``PUBLIC_ROWS.json`` (a missing one is reported by :func:`public_rows_problems`).
+    When the private original is absent, as on every public clone, because ``private/``
+    is never published (non-negotiable 14), the check cannot run: it still fails, with
+    a message that says so first (ship-check prints 160 characters of evidence).
     """
     problems: list[str] = []
     key = repo / publish_rows.KEY_PATH
     for adir in third_party_audits(repo):
-        if (adir / publish_rows.MANIFEST).is_file():
-            problems += publish_rows.verify(repo, adir, key)
+        if not (adir / publish_rows.MANIFEST).is_file():
+            continue
+        missing = withheld_original(repo, adir)
+        if missing is not None:
+            problems.append(f"{adir.name}: {WITHHELD} ({missing} is missing)")
+            continue
+        problems += publish_rows.verify(repo, adir, key)
     return problems
 
 
