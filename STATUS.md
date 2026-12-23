@@ -1,9 +1,9 @@
-goal_turn: 8
+goal_turn: 9
 STATE: ACTIVE
 
 # graderproof status
 
-Updated 2026-11-25. History lives in docs/LOG.md.
+Updated 2026-12-23. History lives in docs/LOG.md.
 
 ## Gates (from `python tools/ship_check.py --fast`; only a full run counts)
 
@@ -32,7 +32,7 @@ The cloud build container was reclaimed between 2026-11-13 and 2026-11-25, takin
 
 ## Next three actions
 
-1. Write and freeze the amendment that restarts E1/E2 on tau2-bench and BFCL under new stores, with the SEC-3 sandbox change (unprivileged child, home directories and `/run` hidden, tested), before any of their data exists. Then run their rounds under the daily cap with `tools/e1_round.sh` and `tools/e1_worker_audit.sh`.
+1. Write and freeze the amendment that restarts E1/E2 on tau2-bench and BFCL under new stores, freezing code that includes the hardened sandbox (D48), before any of their data exists. Then run their rounds under the daily cap with `tools/e1_round.sh` and `tools/e1_worker_audit.sh`.
 2. G12: the next independent review of HEAD, logging every non-blocking issue in docs/REVIEW_LOG.md.
 3. Then E3 and E4 (HumanEval needs a decision, since its private evidence is lost, D47 point 4), the E5 runner, E6, and the grader cards.
 
@@ -54,6 +54,9 @@ The cloud build container was reclaimed between 2026-11-13 and 2026-11-25, takin
 5. **Third-party disclosure history (D43, D44).** HEAD's public HumanEval rows now carry keyed ids and no operator names, so they no longer expose any variant. The earlier rows, in history since 12ea1da, identify their tasks and let anyone regenerate the classical variants the graders accepted (evidence in `private/disclosure/2026-11-12-humaneval-ids.md`); model-proposed variants and witnesses were never exposed. Withdrawing the earlier rows needs a history rewrite, which only you can authorize.
 
 ## Changed this turn
+
+- Sandbox hardening (SEC-3, D48): on a root host the bubblewrap child runs as an unprivileged user. Every home directory, `/root`, and `/run` are hidden besides `private/`, and mount-point parents inside the sandbox's tmpfs are created with mode 0755, so the host's permissions never change. Tests cover both command lines, the path selection, and a live check that a root-only file outside the workspace is unreadable while the workspace stays writable. `make ci` passes with 745 tests and the demo matches its golden output.
+- A four-lens public-readiness audit (newcomer experience, code and API, front page, hygiene) runs on a snapshot of HEAD; its findings drive the next commits.
 
 - Fresh container (D47): bubblewrap reinstalled; HumanEval private original restored from history and its public rows republished under a new key; the E1 round scripts committed under `tools/`; README.md, docs/REPORT.md, and CORRECTIONS.md say that tau2-bench and BFCL are paused; README.md gained "Why this matters", "Roadmap", and "Repository map".
 

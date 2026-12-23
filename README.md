@@ -108,7 +108,7 @@ flowchart LR
 1. **Requirements.** A model reads the task text and the reference outcome and writes checkable requirements (file contents, output, state, tool-call order, function results). A requirement that does not hold on the reference is dropped.
 2. **Variants.** Classical operators mutate Python, shell, and tool-call trajectories; preserving operators change only what the task leaves free; a model proposes further variants of both kinds from the task text. Sampling is capped per operator and per task, with a reserved share for preserving variants.
 3. **Validation.** The requirement witness and the model review each label every variant. Disagreements and unsure verdicts are excluded and queued for a human.
-4. **Execution.** Graders run under bubblewrap with no network, a scrubbed environment, the home and `private/` directories hidden, and resource limits. The reference runs three times; flagged verdicts are confirmed by two more runs. Executions are cached by a key that covers the code and the sandbox.
+4. **Execution.** Graders run under bubblewrap with no network, a scrubbed environment, resource limits, and every home directory, `/root`, `/run`, and `private/` hidden; on a host that runs as root they also run as an unprivileged user ([D48](DECISIONS.md)). The reference runs three times; flagged verdicts are confirmed by two more runs. Executions are cached by a key that covers the code and the sandbox.
 5. **Statistics.** Task-level rates with percentile bootstrap intervals over tasks, exact binomial tests with Holm correction across benchmarks, and Clopper-Pearson intervals reported beside them.
 
 The full method is in [docs/REPORT.md](docs/REPORT.md).
@@ -144,7 +144,6 @@ These are plans, not results.
 - **Impact on published results (E5).** Re-grade the released tau2-bench trajectories of the preregistered models with the original and the repaired graders, and report how pass rates and rankings move.
 - **Root causes and repairs on public benchmarks (E3, E4).** Code every surviving variant into the weakness taxonomy, test repairs on fresh variants, and prepare patches and disclosure drafts for maintainers.
 - **A grader check in benchmark CI.** Package the deterministic operators as a GitHub Action and a Harbor or Inspect plugin, so a benchmark repository gets a grader-coverage report on every pull request.
-- **Sandbox hardening.** Run graders as an unprivileged user and hide every home directory and `/run`, so third-party code cannot read files outside its workspace even when the host runs as root (release audit, SEC-3).
 
 ## Limitations
 

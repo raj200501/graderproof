@@ -6,7 +6,7 @@ Please report security problems privately through GitHub's private vulnerability
 
 ## Scope
 
-graderproof runs third-party graders, task repositories, and benchmark scripts. It is designed to run them only inside a sandbox: Docker with `--network none` when available, otherwise an OS sandbox (bubblewrap, `sandbox-exec`, or a user and network namespace) with writes limited to a temporary workspace and credentials removed from the environment. Reports about sandbox escapes, credential exposure, or the tool running untrusted code outside its sandbox are in scope.
+graderproof runs third-party graders, task repositories, and benchmark scripts. It is designed to run them only inside a sandbox: Docker with `--network none` when available, otherwise an OS sandbox (bubblewrap, `sandbox-exec`, or a user and network namespace) with writes limited to a temporary workspace and credentials removed from the environment. Under bubblewrap it also hides every home directory, `/root`, `/run`, and its `private/` directory, and on a host that runs it as root the sandboxed child drops to an unprivileged user (DECISIONS.md D48). Reports about sandbox escapes, credential exposure, or the tool running untrusted code outside its sandbox are in scope.
 
 ## Grader weaknesses found by graderproof
 

@@ -6,7 +6,9 @@ on the host. Backends, in order of preference:
 * :class:`DockerSandbox`: ``docker run --network none`` (needs a daemon and an image);
 * :class:`BwrapSandbox`: bubblewrap with a read-only root, writable bind mounts only
   for the workspace, no network, private PID/IPC/UTS namespaces, a tmpfs ``/tmp``, and
-  the home directory and the repository's private/ directory hidden;
+  the home directory, the repository's private/ directory, other home directories,
+  ``/root`` and ``/run`` hidden; on a root host the child runs as an unprivileged user
+  (DECISIONS.md D48);
 * :class:`UnshareSandbox`: a user and network namespace (no network, but no write
   isolation), acceptable only for this project's own generated tasks;
 * :class:`LocalSandbox`: no isolation, for project-generated tasks in tests only.
@@ -30,6 +32,9 @@ from pathlib import Path
 from typing import Protocol
 
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+NOBODY = 65534  # the unprivileged uid and gid a root host's sandboxed child runs as (D48)
+HOMES_ROOT = Path("/home")
+HOST_EXTRAS = (Path("/root"), Path("/run"))
 
 
 @dataclass(frozen=True)
@@ -155,6 +160,80 @@ def default_hidden(repo: Path | None = None) -> list[Path]:
     return hidden
 
 
+def host_private_paths(
+    keep: Sequence[Path],
+    homes_root: Path = HOMES_ROOT,
+    extras: Sequence[Path] = HOST_EXTRAS,
+) -> list[Path]:
+    """Host directories bwrap also hides (D48): every home directory and each extra.
+
+    A candidate that is a kept path or one of its ancestors stays visible, so the working
+    directory, bound paths, and the Python runtime remain reachable. Symbolic links and
+    missing paths are skipped.
+    """
+    candidates = [p for p in extras if p.is_dir() and not p.is_symlink()]
+    if homes_root.is_dir() and not homes_root.is_symlink():
+        candidates += [p for p in homes_root.iterdir() if p.is_dir() and not p.is_symlink()]
+    kept = [k.resolve() for k in keep]
+    return sorted(
+        {
+            c
+            for c in candidates
+            if not any(k == c.resolve() or c.resolve() in k.parents for k in kept)
+        }
+    )
+
+
+def uid_mapped(uid: int, uid_map: Path = Path("/proc/self/uid_map")) -> bool:
+    """Whether ``uid`` is mapped in this process's user namespace (see user_namespaces(7)).
+
+    Inside ``unshare -rn`` only one uid is mapped, so a child cannot switch to ``uid``.
+    """
+    try:
+        lines = uid_map.read_text(encoding="ascii").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        parts = line.split()
+        if len(parts) == 3 and all(x.isdigit() for x in parts):
+            inside, _, count = (int(x) for x in parts)
+            if inside <= uid < inside + count:
+                return True
+    return False
+
+
+def give_to(path: Path, uid: int) -> None:
+    """Make ``uid`` (and the group of the same number) own ``path`` and everything in it.
+
+    Symbolic links are changed themselves and never followed.
+    """
+    os.lchown(path, uid, uid)
+    for top, dirs, files in os.walk(path, followlinks=False):
+        for name in [*dirs, *files]:
+            os.lchown(os.path.join(top, name), uid, uid)
+
+
+def mount_parents(binds: Sequence[Path], tmpfs_roots: Sequence[Path]) -> list[str]:
+    """bwrap arguments that create, mode 0755, the parents of binds inside a tmpfs.
+
+    bubblewrap creates a missing mount-point parent with the mode of its source, so a
+    bind under a 0700 temporary directory would be unreachable for an unprivileged child
+    (D48). Only directories strictly inside one of ``tmpfs_roots`` are created, so the
+    host's permissions never change.
+    """
+    out: list[str] = []
+    made: set[Path] = set()
+    for b in binds:
+        root = next((r for r in tmpfs_roots if r in b.parents), None)
+        if root is None:
+            continue
+        for a in reversed(b.parents):
+            if root in a.parents and a not in made:
+                out += ["--perms", "0755", "--dir", str(a)]
+                made.add(a)
+    return out
+
+
 class Sandbox(Protocol):
     """A way to run one command with a writable workspace and no network."""
 
@@ -181,16 +260,38 @@ class BwrapSandbox:
     name: str = "bwrap"
     isolates_writes: bool = True
     hidden: Sequence[Path] = field(default_factory=default_hidden)
+    hide_host: bool = True
+    drop_privileges: bool = True
+
+    def child_prefix(self) -> list[str]:
+        """``setpriv`` arguments that make a root host's child unprivileged (D48), or none.
+
+        The drop happens only when the effective uid is 0, ``setpriv`` exists, and
+        :data:`NOBODY` is mapped in this user namespace; otherwise the child keeps the
+        caller's uid, as before.
+        """
+        if not (self.drop_privileges and os.geteuid() == 0 and shutil.which("setpriv")):
+            return []
+        if not uid_mapped(NOBODY):
+            return []
+        return ["setpriv", f"--reuid={NOBODY}", f"--regid={NOBODY}", "--clear-groups", "--"]
 
     def command(
         self, argv: Sequence[str], cwd: Path, writable: Sequence[Path], readonly: Sequence[Path]
     ) -> list[str]:
         """The bwrap command line for ``argv``."""
         cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
-        cmd += ["--tmpfs", "/tmp"]
-        for h in self.hidden:
+        cmd += ["--perms", "1777", "--tmpfs", "/tmp"]
+        hidden = list(self.hidden)
+        if self.hide_host:
+            needed = [cwd, *writable, *readonly, *python_roots()]
+            hidden += [h for h in host_private_paths(needed) if h not in hidden]
+        roots = [Path("/tmp")]
+        for h in hidden:
             if h.exists():
                 cmd += ["--tmpfs", str(h)]
+                roots.append(h)
+        cmd += mount_parents([*python_roots(), *readonly, *writable], roots)
         for keep in python_roots():
             cmd += ["--ro-bind", str(keep), str(keep)]
         for r in readonly:
@@ -198,8 +299,8 @@ class BwrapSandbox:
         for w in writable:
             cmd += ["--bind", str(w), str(w)]
         cmd += ["--unshare-net", "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
-        cmd += ["--die-with-parent", "--new-session", "--chdir", str(cwd), "--", *argv]
-        return cmd
+        cmd += ["--die-with-parent", "--new-session", "--chdir", str(cwd), "--"]
+        return [*cmd, *self.child_prefix(), *argv]
 
     def run(
         self,
@@ -210,9 +311,12 @@ class BwrapSandbox:
         env: Mapping[str, str] | None = None,
         limits: Limits | None = None,
     ) -> ExecResult:
-        """Run ``argv`` under bubblewrap."""
+        """Run ``argv`` under bubblewrap; an unprivileged child is given the workspace."""
         lim = limits or Limits()
         cmd = self.command(argv, cwd, writable, readonly)
+        if self.child_prefix():
+            for w in writable:
+                give_to(w, NOBODY)
         return execute(cmd, scrubbed_env(cwd, env), lim, self.name)
 
 

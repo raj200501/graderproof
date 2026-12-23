@@ -2,6 +2,11 @@
 
 History moved out of STATUS.md, newest first.
 
+## 2026-12-23, goal_turn 9: improvement loop, sandbox hardening
+
+- Raj asked for a self-paced improvement loop with as many agents as needed, commits as Raj, and a final cleanup of main for public viewing.
+- SEC-3 is done (D48). The bubblewrap child drops to an unprivileged user on a root host, and more of the host is hidden. Probing the first version showed that bubblewrap creates mount-point parents with their source's 0700 mode, so they are now created explicitly with 0755 inside the tmpfs.
+
 ## 2026-11-25, goal_turn 8: fresh container, recovery, front-page upgrade
 
 - README.md: a HumanEval figure now opens the first screen, beside the E0 figure. A CI badge was added. The Status section is three short bullets: what passes, what comes next, and the preregistered negative result. It drops a stale review date and hides nothing. Main was fast-forwarded with Raj's approval.

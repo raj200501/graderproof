@@ -39,7 +39,7 @@ RQ6 (E6) asks whether static grader lint predicts low mutation scores. No direct
 - *Two agreeing validators per counted variant.* A deterministic witness built from requirements extracted from the task text (never the grader) and a blind model review must agree on a variant's label, and the grader's verdict on it must be stable over repeated runs; disagreements are excluded, queued for human review, and reported.
 - *Preregistered confirmatory analyses.* Hypotheses, thresholds, samples, and stopping rules are frozen under `prereg/` and hash-chained in `prereg/FROZEN.jsonl` before their data exist, and confirmatory runs execute from a worktree at the freezing commit.
 - *Banked artifacts with claim checking.* Every result number here is rendered by `make report` from an artifact under `artifacts/`; `make claimcheck` rejects unbacked numbers, and `make freshness` re-derives each one.
-- *Tool validity first.* E0 tests graderproof on synthetic tasks with planted ground truth, written by a separate agent that never read the operators or validators, with the labels' hash committed before the first run; it was scored before any public-benchmark audit.
+- *Tool validity first.* E0 tests graderproof on synthetic tasks with planted ground truth, written by a separate agent that never read the operators or validators, with the labels' hash committed before the first run.
 
 ### 1.4 The E0 result, and what is still running
 
@@ -101,7 +101,7 @@ A variant is validated when both validators agree with its label, rejected when 
 
 ### 3.5 Execution
 
-Third-party code runs only in a sandbox (`src/graderproof/sandbox.py`). With no Docker daemon, that is bubblewrap (D16): a read-only root, a writable workspace only, no network, private PID, IPC, and UTS namespaces, a fresh `/tmp`, and the home and `private/` directories hidden (D28). Children get a scrubbed environment and limits on CPU time, memory, file size, and wall-clock time. Confirmatory runs refuse weaker backends and refuse uncommitted changes to code, preregistrations, or tasks (D25, D28).
+Third-party code runs only in a sandbox (`src/graderproof/sandbox.py`). With no Docker daemon, that is bubblewrap (D16): a read-only root, a writable workspace only, no network, private PID, IPC, and UTS namespaces, a fresh `/tmp`, and home directories, `/run`, and `private/` hidden, with an unprivileged child on a root host (D28, D48). Children get a scrubbed environment and limits on CPU time, memory, file size, and wall-clock time. Confirmatory runs refuse weaker backends and refuse uncommitted changes to code, preregistrations, or tasks (D25, D28).
 
 The determinism pre-check grades the unmodified reference three times and classifies the grader as a stable pass, a stable fail, or flaky; tasks whose grader does not pass the reference stably are reported separately, never dropped. Each variant then runs once, and a verdict that would raise a flag counts only if two confirmation runs agree with it. Executions are cached under a content address covering the task, the solution, the package source, the sandbox, and its limits (D25), so a code or environment change never serves an old execution.
 
