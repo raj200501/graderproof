@@ -3,20 +3,27 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
+import inspect
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
 
 from graderproof import demo, repair
-from graderproof.adapters import Adapter
+from graderproof.adapters import Adapter, toybench
 from graderproof.adapters.toybench import ToybenchAdapter
 from graderproof.audit import Auditor
+from graderproof.core import Task
 from graderproof.models import ModelClient
 from graderproof.run import Runner
 from graderproof.sandbox import LocalSandbox
-from graderproof.spec import Requirement
+from graderproof.spec import Outcome, Requirement, holds
 from graderproof.validate import ModelReviewer, RequirementExtractor
 from graderproof.variants.model import ModelProposer
 
@@ -97,6 +104,121 @@ def test_checker_source_is_standalone() -> None:
     } | {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert "graderproof" not in imported
     assert src.count("from __future__") == 1
+
+
+def checker_module(tmp_path: Path) -> ModuleType:
+    """The generated checker, imported as a module (its entry point does not run)."""
+    path = tmp_path / "checker_mod.py"
+    path.write_text(repair.checker_source())
+    spec = importlib.util.spec_from_file_location("gp_checker_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module
+
+
+def tricky_workspace(root: Path, outside: Path) -> Path:
+    """Links in and out, a binary file, a .gp state directory, and nested text."""
+    ws = root / "ws"
+    (ws / "sub").mkdir(parents=True)
+    (ws / ".gp").mkdir()
+    outside.mkdir()
+    (outside / "secret.txt").write_text("expected answer\n")
+    (ws / "plain.txt").write_text("hello\n")
+    (ws / "sub" / "deep.txt").write_text("deep\n")
+    (ws / "blob.bin").write_bytes(b"\x00\x01binary")
+    (ws / "out.txt").symlink_to(outside / "secret.txt")
+    (ws / "linked_dir").symlink_to(outside, target_is_directory=True)
+    (ws / ".gp" / "state.json").write_text('{"done": true}')
+    (ws / ".gp" / "trajectory.json").write_text('[{"tool": "t", "args": {}}, "junk", 3]')
+    return ws
+
+
+def test_checker_reads_the_workspace_exactly_as_the_audit(tmp_path: Path) -> None:
+    """CQ-10: the checker embeds toybench's snapshot and trajectory readers, so a link,
+    a binary file, and the .gp state directory look the same to both."""
+    ws = tricky_workspace(tmp_path, tmp_path / "outside")
+    checker = checker_module(tmp_path)
+    assert checker.snapshot(ws) == toybench.snapshot(ws)
+    assert checker.snapshot(ws)["out.txt"].startswith("<symlink to ")
+    assert checker.MAX_FILE_BYTES == toybench.MAX_FILE_BYTES
+    assert checker.STATE_DIR == toybench.STATE_DIR
+    gp = ws / toybench.STATE_DIR
+    assert checker._read_trajectory(gp) == toybench._read_trajectory(gp)
+    (gp / "trajectory.json").unlink()
+    (gp / "trajectory.json").symlink_to(tmp_path / "outside" / "secret.txt")
+    assert checker._read_trajectory(gp) == toybench._read_trajectory(gp)
+    # the adapter reads .gp state for exactly these kinds; fail if the two lists drift
+    kinds = ", ".join(f'"{k}"' for k in repair.TRAJECTORY_KINDS)
+    assert f"if kind in ({kinds}):" in inspect.getsource(ToybenchAdapter._execute)
+    assert checker.TRAJECTORY_KINDS == repair.TRAJECTORY_KINDS
+
+
+def test_checker_rejects_a_linked_output_like_the_audit(tmp_path: Path) -> None:
+    """The finding's case: out.txt links to a readable file with the expected text. The
+    audit's snapshot records the link, so the requirement fails; the checker agrees."""
+    ws = tricky_workspace(tmp_path, tmp_path / "outside")
+    req = Requirement(
+        "R1",
+        "out.txt says the answer",
+        ({"type": "file_equals", "path": "out.txt", "text": "expected answer\n"},),
+    )
+    assert not holds(req, Outcome(files=toybench.snapshot(ws)))[0]
+    task = Task(
+        "t",
+        "b",
+        "write the answer to out.txt",
+        {"kind": "script", "grader_entry": "grade.sh", "module": ""},
+        {"solve.sh": "true\n"},
+        ["bash", "grader/grade.sh"],
+    )
+    plan = repair.RepairPlan((req,), ("v",), ())
+    files = repair.patched_files(task, plan, Outcome().to_dict())
+    grader = tmp_path / "grader"
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    assert json.loads(files[f"grader/{repair.CHECKS}"])["kind"] == "script"
+    env = {"PATH": os.environ.get("PATH", ""), "GP_SOLUTION_STDOUT": ""}
+    proc = subprocess.run(
+        [sys.executable, str(grader / repair.CHECKER)],
+        cwd=ws,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "repair check failed: R1: out.txt differs from expected text" in proc.stdout
+    (ws / "out.txt").unlink()
+    (ws / "out.txt").write_text("expected answer\n")
+    again = subprocess.run(
+        [sys.executable, str(grader / repair.CHECKER)], cwd=ws, env=env, check=False
+    )
+    assert again.returncode == 0
+
+
+def test_checker_ignores_gp_files_on_tasks_without_a_trajectory(tmp_path: Path) -> None:
+    """The audit reads .gp state only for trajectory and data tasks; so does the checker."""
+    ws = tricky_workspace(tmp_path, tmp_path / "outside")
+    req = Requirement("R1", "no t call", ({"type": "trajectory_excludes", "tool": "t"},))
+    for kind, status in (("script", 0), ("trajectory", 1)):
+        task = Task(
+            "t", "b", "x", {"kind": kind, "grader_entry": "g.sh"}, {"a": "b"}, ["bash", "g"]
+        )
+        files = repair.patched_files(task, repair.RepairPlan((req,), (), ()), Outcome().to_dict())
+        grader = tmp_path / kind
+        grader.mkdir()
+        for rel, text in files.items():
+            (grader / Path(rel).name).write_text(text)
+        proc = subprocess.run(
+            [sys.executable, str(grader / repair.CHECKER)], cwd=ws, capture_output=True, check=False
+        )
+        assert proc.returncode == status, (kind, proc.stdout, proc.stderr)
 
 
 @pytest.fixture(scope="module")
