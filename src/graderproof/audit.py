@@ -8,7 +8,8 @@ C. Determinism pre-check: grade the reference ``k`` times with the requirement p
    keep requirements that hold on every reference run; generate classical variants;
    execute each variant once; validate it deterministically (witness).
 C2. Ask the model for requirement-targeted and equivalent variants (optional), then
-   execute and witness-validate them the same way.
+   execute and witness-validate them the same way. A proposal with the kind and files
+   of a variant already executed is skipped and recorded on that variant.
 D. Review every variant with the model validator.
 E. Combine validations; re-run the grader on variants that would raise a flag so
    only stable verdicts count; score.
@@ -77,21 +78,29 @@ class TaskEvidence:
     executions: dict[str, Execution] = field(default_factory=dict)
     witnesses: dict[str, dict[str, Any] | None] = field(default_factory=dict)
     grader_runs: dict[str, list[bool]] = field(default_factory=dict)
+    also_proposed_by: dict[str, list[str]] = field(default_factory=dict)
+    """Operators whose proposal had the kind and files of an executed variant, by that
+    variant's id; such a proposal is not executed or counted again."""
 
     def to_dict(self, result: TaskResult) -> dict[str, Any]:
-        """Plain-JSON evidence document."""
+        """Plain-JSON evidence document.
+
+        A variant row carries ``also_proposed_by`` only when another operator proposed
+        the same kind and files.
+        """
         rows = []
         for vr in result.variants:
             v = vr.variant
-            rows.append(
-                {
-                    **v.to_dict(),
-                    "witness": self.witnesses.get(v.id),
-                    "grader_runs": self.grader_runs.get(v.id, []),
-                    "grader_passed": vr.grader_passed,
-                    "counted_in_headline": vr.counted,
-                }
-            )
+            row = {
+                **v.to_dict(),
+                "witness": self.witnesses.get(v.id),
+                "grader_runs": self.grader_runs.get(v.id, []),
+                "grader_passed": vr.grader_passed,
+                "counted_in_headline": vr.counted,
+            }
+            if v.id in self.also_proposed_by:
+                row["also_proposed_by"] = self.also_proposed_by[v.id]
+            rows.append(row)
         return {
             "schema": "graderproof.evidence/1",
             "task": self.task.key,
@@ -102,6 +111,33 @@ class TaskEvidence:
             "reference_outcome": None if self.reference is None else self.reference.to_dict(),
             "variants": rows,
         }
+
+
+def _content_key(kind: str, files: Mapping[str, Any]) -> str:
+    return sha256_text(canonical_json({"kind": kind, "files": dict(files)}))
+
+
+def content_key(variant: Variant) -> str:
+    """SHA-256 over a variant's kind and files, without its operator.
+
+    Equal keys mean byte-identical solutions with the same label. :attr:`Variant.id`
+    also covers the operator, so two operators that propose the same edit have two ids
+    but one content key.
+    """
+    return _content_key(variant.kind.value, variant.files)
+
+
+def duplicate_variants(evidence: Mapping[str, Any]) -> list[list[str]]:
+    """Variant ids of an evidence document that share a kind and files, one list per group.
+
+    Audits before duplicates were skipped could execute and count one solution twice,
+    under a classical and a model operator; this finds such pairs in banked evidence.
+    """
+    groups: dict[str, list[str]] = {}
+    for row in evidence.get("variants", []):
+        key = _content_key(str(row["kind"]), row["files"])
+        groups.setdefault(key, []).append(str(row["id"]))
+    return [ids for ids in groups.values() if len(ids) > 1]
 
 
 def context_for(task: Task, reference: Outcome, languages: Mapping[str, str]) -> Context:
@@ -223,8 +259,21 @@ class Auditor:
     def _execute_variant(
         self, task: Task, v: Variant, ev: TaskEvidence
     ) -> list[tuple[Task, Variant]]:
-        """Run one variant once and witness-validate it (skipping duplicates)."""
+        """Run one variant once and witness-validate it (skipping duplicates).
+
+        A variant with the kind and files of one already executed for the task (a model
+        proposal that repeats a classical mutant, say) is not executed, reviewed, or
+        counted again; its operator is recorded on the executed one (``also_proposed_by``).
+        """
         if v.id in ev.executions or ev.reference is None:
+            return []
+        key = content_key(v)
+        same = next((x.id for x in ev.variants if content_key(x) == key), None)
+        if same is not None:
+            ops = ev.also_proposed_by.setdefault(same, [])
+            if v.operator not in ops:
+                ops.append(v.operator)
+                ops.sort()
             return []
         ex = self.runner.execute(task, v.files, probes_of(ev.requirements), variant_id=v.id)
         validation, witness = witness_validation(v, ev.requirements, ev.reference, ex.outcome)
@@ -377,8 +426,10 @@ __all__ = [
     "Auditor",
     "PendingWorkError",
     "TaskEvidence",
+    "content_key",
     "context_for",
     "default_generator",
+    "duplicate_variants",
     "provenance",
     "write_outputs",
 ]

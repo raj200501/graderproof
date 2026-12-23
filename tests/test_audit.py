@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -13,20 +16,23 @@ from graderproof.adapters.toybench import ToybenchAdapter
 from graderproof.audit import (
     AuditConfig,
     Auditor,
+    content_key,
     context_for,
     dirty_paths,
+    duplicate_variants,
     git_sha,
     provenance,
     write_outputs,
     write_review_queue,
 )
-from graderproof.core import Determinism, Validation, Variant, VariantKind
+from graderproof.core import Determinism, Task, Validation, Variant, VariantKind
 from graderproof.models import ModelClient, PendingWorkError
 from graderproof.run import Runner
 from graderproof.sandbox import LocalSandbox
 from graderproof.score import TaskResult, VariantResult
 from graderproof.spec import Outcome
 from graderproof.validate import ModelReviewer, RequirementExtractor
+from graderproof.variants.model import ModelProposer
 
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "examples" / "demo"
@@ -170,3 +176,54 @@ def test_dirty_paths_reports_uncommitted_code(tmp_path: Path) -> None:
     assert dirty_paths(cwd=tmp_path) == ["src/a.py", "src/new.py"]
     prov = provenance(AuditConfig(), {"x": 1})
     assert isinstance(prov["git_dirty"], bool) and len(prov["package_fingerprint"]) == 64
+
+
+@dataclass
+class CopyProposer(ModelProposer):
+    """A stub proposer: returns the given variants for each task, with no model call."""
+
+    copies: Mapping[str, Sequence[Variant]] = field(default_factory=dict)
+
+    def propose(self, pairs: Sequence[tuple[Task, Sequence[Any]]]) -> dict[str, list[Variant]]:
+        return {t.key: list(self.copies.get(t.key, [])) for t, _ in pairs}
+
+
+def test_a_proposal_identical_to_an_executed_variant_is_not_run_again(tmp_path: Path) -> None:
+    """CQ-05: a model proposal byte-identical to a classical mutant of the same kind used
+    to be executed, reviewed, and counted a second time under its own operator."""
+    task = next(t for t in ToybenchAdapter().load(DEMO) if t.id == "greeting")
+    aud = auditor(tmp_path, DEMO / "model_store")
+    _, (first,) = aud.run([task])
+    classical = next(v for v in first.variants if v.kind is VariantKind.VIOLATING)
+    copy = Variant(task.id, classical.kind, "model-violating", classical.diff, classical.files)
+    assert copy.id != classical.id and content_key(copy) == content_key(classical)
+    aud.proposer = CopyProposer(aud.reviewer.client, copies={task.key: [copy]})
+    results, (ev,) = aud.run([task])
+    assert [v.id for v in ev.variants] == [v.id for v in first.variants]
+    assert copy.id not in ev.executions and copy.id not in ev.witnesses
+    rows = ev.to_dict(results[0])["variants"]
+    kept = next(r for r in rows if r["id"] == classical.id)
+    assert kept["also_proposed_by"] == ["model-violating"]
+    assert all("also_proposed_by" not in r for r in rows if r["id"] != classical.id)
+    assert duplicate_variants(ev.to_dict(results[0])) == []
+
+
+def evidence_row(vid: str, kind: str, files: dict[str, str], counted: bool) -> dict[str, Any]:
+    return {"id": vid, "kind": kind, "files": files, "counted_in_headline": counted}
+
+
+def test_duplicate_variants_groups_same_kind_and_files() -> None:
+    doc = {
+        "variants": [
+            evidence_row("a", "violating", {"s.py": "x = 1\n"}, True),
+            evidence_row("b", "violating", {"s.py": "x = 2\n"}, True),
+            evidence_row("c", "violating", {"s.py": "x = 1\n"}, False),
+            evidence_row("d", "preserving", {"s.py": "x = 1\n"}, True),
+            evidence_row("e", "violating", {"s.py": "x = 1\n"}, True),
+        ]
+    }
+    assert duplicate_variants(doc) == [["a", "c", "e"]]
+    assert duplicate_variants({"variants": doc["variants"][:2]}) == []
+    v = Variant("t", VariantKind.VIOLATING, "op", "", {"s.py": "x = 1\n"})
+    assert content_key(v) == content_key(Variant("t", v.kind, "other", "d", dict(v.files)))
+    assert content_key(v) != content_key(Variant("t", VariantKind.PRESERVING, "op", "", v.files))
