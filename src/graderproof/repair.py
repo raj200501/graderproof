@@ -39,7 +39,7 @@ from typing import Any
 
 from graderproof import _runners, spec
 from graderproof.adapters import Adapter, toybench
-from graderproof.adapters.toybench import interpreter
+from graderproof.adapters.toybench import TRAJECTORY_KINDS, interpreter
 from graderproof.core import Task
 from graderproof.run import Runner
 from graderproof.spec import Outcome, Requirement
@@ -171,7 +171,7 @@ def _workspace_source() -> str:
         toybench.read_nofollow,
         toybench.snapshot,
         toybench.read_json_nofollow,
-        toybench._read_trajectory,
+        toybench.read_trajectory,
     )
     constants = (
         "import os\nfrom pathlib import Path\n\n"
@@ -181,9 +181,6 @@ def _workspace_source() -> str:
     )
     return "\n\n".join([constants, *(inspect.getsource(f) for f in readers)])
 
-
-TRAJECTORY_KINDS = ("trajectory", "data")
-"""Task kinds whose outcome includes ``.gp/state.json`` and ``.gp/trajectory.json``."""
 
 CHECKER_MAIN = """
 
@@ -217,7 +214,7 @@ def checker_main():
             _shutil.rmtree(tmp, ignore_errors=True)
     state, trajectory = None, []
     if data["kind"] in TRAJECTORY_KINDS:
-        state, trajectory = _read_trajectory(ws / STATE_DIR)
+        state, trajectory = read_trajectory(ws / STATE_DIR)
     outcome = Outcome(
         files=snapshot(ws),
         stdout=stdout,

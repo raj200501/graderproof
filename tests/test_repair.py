@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import importlib.util
-import inspect
 import json
 import os
 import subprocess
@@ -149,14 +148,39 @@ def test_checker_reads_the_workspace_exactly_as_the_audit(tmp_path: Path) -> Non
     assert checker.MAX_FILE_BYTES == toybench.MAX_FILE_BYTES
     assert checker.STATE_DIR == toybench.STATE_DIR
     gp = ws / toybench.STATE_DIR
-    assert checker._read_trajectory(gp) == toybench._read_trajectory(gp)
+    assert checker.read_trajectory(gp) == toybench.read_trajectory(gp)
     (gp / "trajectory.json").unlink()
     (gp / "trajectory.json").symlink_to(tmp_path / "outside" / "secret.txt")
-    assert checker._read_trajectory(gp) == toybench._read_trajectory(gp)
-    # the adapter reads .gp state for exactly these kinds; fail if the two lists drift
-    kinds = ", ".join(f'"{k}"' for k in repair.TRAJECTORY_KINDS)
-    assert f"if kind in ({kinds}):" in inspect.getsource(ToybenchAdapter._execute)
-    assert checker.TRAJECTORY_KINDS == repair.TRAJECTORY_KINDS
+    assert checker.read_trajectory(gp) == toybench.read_trajectory(gp)
+    # The checker takes the adapter's own tuple of kinds whose outcome has .gp state;
+    # test_toybench pins that tuple to the kinds the adapter actually reads state for.
+    assert checker.TRAJECTORY_KINDS == toybench.TRAJECTORY_KINDS
+
+
+@pytest.mark.parametrize("kind", toybench.KINDS)
+def test_checker_reads_gp_state_for_the_adapters_kinds(tmp_path: Path, kind: str) -> None:
+    """Run the generated checker on a workspace with .gp state: a state requirement holds
+    for exactly the kinds whose outcome the adapter gives a state (TRAJECTORY_KINDS)."""
+    ws = tmp_path / "ws"
+    (ws / toybench.STATE_DIR).mkdir(parents=True)
+    (ws / toybench.STATE_DIR / "state.json").write_text('{"seen": true}')
+    check = {"type": "state_equals", "pointer": "/seen", "equals": True}
+    plan = repair.RepairPlan((Requirement("R1", "the run is recorded", (check,)),), ("v",), ())
+    env = {"kind": kind, "grader_entry": "grade.sh", "module": ""}
+    task = Task("t", "b", "record the run", env, {"s.sh": "true\n"}, ["bash", "grader/grade.sh"])
+    for rel, text in repair.patched_files(task, plan, Outcome().to_dict()).items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    proc = subprocess.run(
+        [sys.executable, str(tmp_path / "grader" / repair.CHECKER)],
+        cwd=ws,
+        env={"PATH": os.environ.get("PATH", "")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    want = 0 if kind in toybench.TRAJECTORY_KINDS else 1
+    assert proc.returncode == want, proc.stdout + proc.stderr
 
 
 def test_checker_quotes_values_as_the_audit_does(tmp_path: Path) -> None:
