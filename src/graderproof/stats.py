@@ -181,18 +181,22 @@ def holm_adjusted(pvalues: Sequence[float]) -> list[float]:
 
 
 def binomial_tail_ge(k: int, n: int, p: float) -> float:
-    """P(X >= k) for X ~ Binomial(n, p), exact."""
+    """P(X >= k) for X ~ Binomial(n, p), exact.
+
+    math.fsum rounds the sum correctly, so the result has the same bits on every Python
+    version; the built-in sum is compensated only from Python 3.12 on (DECISIONS.md D70).
+    """
     if k <= 0:
         return 1.0
     if k > n:
         return 0.0
-    return sum(math.comb(n, j) * p**j * (1 - p) ** (n - j) for j in range(k, n + 1))
+    return math.fsum(math.comb(n, j) * p**j * (1 - p) ** (n - j) for j in range(k, n + 1))
 
 
 def binomial_tail_le(k: int, n: int, p: float) -> float:
-    """P(X <= k) for X ~ Binomial(n, p), exact."""
+    """P(X <= k) for X ~ Binomial(n, p), exact, correctly rounded (see binomial_tail_ge)."""
     if k < 0:
         return 0.0
     if k >= n:
         return 1.0
-    return sum(math.comb(n, j) * p**j * (1 - p) ** (n - j) for j in range(0, k + 1))
+    return math.fsum(math.comb(n, j) * p**j * (1 - p) ** (n - j) for j in range(0, k + 1))

@@ -500,6 +500,24 @@ def test_build_backend_is_constrained_to_known_versions() -> None:
     )
 
 
+def test_preflight_runs_every_ci_step() -> None:
+    """D70: `make preflight` runs every step of both CI jobs, so a push that passes it locally
+    meets the same checks on GitHub (the other leg's Python aside)."""
+    root = Path(__file__).resolve().parent.parent
+    recipe = (root / "Makefile").read_text().split("\npreflight:", 1)[1].split("\n\n", 1)[0]
+    words = set(recipe.split())
+    doc = yaml.safe_load((root / ".github" / "workflows" / "ci.yml").read_text())
+    runs = [str(s["run"]) for job in doc["jobs"].values() for s in job["steps"] if "run" in s]
+    assert len(runs) >= 10
+    for run in runs:
+        if run == "make setup":  # `uv sync --locked` fails on a lock that no longer matches
+            assert "lock" in words and "--check" in words
+        elif run.startswith("make "):
+            assert set(run.split()[1:]) <= words, run
+        else:
+            assert run.removeprefix("uv run --frozen python ") in recipe, run
+
+
 def test_makefile_tools_use_the_project_environment() -> None:
     """NC-14: tool targets run in the uv environment; only doctor uses the system python3."""
     text = (Path(__file__).resolve().parent.parent / "Makefile").read_text()

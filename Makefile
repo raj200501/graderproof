@@ -12,7 +12,7 @@ RUN := $(UV) run --frozen
 PY ?= $(RUN) python
 SYSTEM_PY ?= python3
 
-.PHONY: help setup doctor test lint typecheck ci demo verify replay-e0 prereg-verify claimcheck \
+.PHONY: help setup doctor test lint typecheck ci preflight demo verify replay-e0 prereg-verify claimcheck \
 	freshness citecheck secrets-scan budget review report reproduce ship-check
 
 help: ## list targets
@@ -35,7 +35,16 @@ lint: ## ruff check, ruff format --check, no em dashes or hype words
 typecheck: ## mypy --strict on the package, tools, and tests
 	$(RUN) mypy --strict src/graderproof tools tests
 
-ci: lint typecheck test demo ## everything CI runs
+ci: lint typecheck test demo ## lint, typecheck, test, offline demo (the main step of CI's ci job)
+
+# Every step of both CI jobs (.github/workflows/ci.yml), on this machine's Python; a test keeps
+# the two in step. `uv lock --check` stands in for CI's `uv sync --locked` (DECISIONS.md D70).
+preflight: ## everything both CI jobs run; run before every push
+	$(UV) lock --check
+	$(MAKE) --no-print-directory ci secrets-scan
+	GRADERPROOF_NO_MODEL_CALLS=1 $(MAKE) --no-print-directory claimcheck freshness prereg-verify citecheck budget
+	GRADERPROOF_NO_MODEL_CALLS=1 $(PY) tools/e1_tables.py --check
+	GRADERPROOF_NO_MODEL_CALLS=1 $(MAKE) --no-print-directory verify
 
 # macOS has its own golden output: BSD wc pads its count, so one demo task's strict grader
 # rejects its reference there (examples/demo/README.md, D66).

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
+from fractions import Fraction
 
 import pytest
 import ship_check
@@ -81,3 +83,18 @@ def test_binomial_tails() -> None:
     assert stats.binomial_tail_le(-1, 5, 0.5) == 0.0
     assert stats.binomial_tail_le(5, 5, 0.5) == 1.0
     assert stats.binomial_tail_le(0, 5, 0.5) == pytest.approx(1 / 32)
+
+
+def test_binomial_tails_round_the_same_on_every_python() -> None:
+    """D70: each tail is the correctly rounded sum of its terms. Python 3.12's built-in sum is
+    compensated and 3.11's is not, and Clopper-Pearson bisects the tails to the last bit, so
+    without this the two CI legs disagree on banked bounds for some (k, n)."""
+    for n in (5, 23, 40, 64):
+        for p in (0.05, 0.3, 0.5):
+            terms = [math.comb(n, j) * p**j * (1 - p) ** (n - j) for j in range(n + 1)]
+            for k in range(1, n + 1):
+                assert stats.binomial_tail_ge(k, n, p) == float(sum(map(Fraction, terms[k:])))
+            for k in range(n):
+                assert stats.binomial_tail_le(k, n, p) == float(sum(map(Fraction, terms[: k + 1])))
+    # Python 3.11's plain sum put the lower bound one bit higher: 0.052744950526316906.
+    assert stats.clopper_pearson(2, 5) == (0.05274495052631689, 0.853367200365327)

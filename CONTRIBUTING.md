@@ -5,6 +5,7 @@
 ```bash
 make setup      # uv sync --locked (Python 3.11 or later; CI runs 3.11 and 3.12)
 make ci         # lint, typecheck, test, offline demo
+make preflight  # every step CI runs, including the integrity checks; run before pushing
 make verify     # recompute the headline numbers from banked rows
 ```
 

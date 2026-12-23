@@ -48,7 +48,8 @@ These hold on every turn.
 | `make doctor` | detect Docker, GPU, RAM, disk, claude CLI, local models, sandboxes, free tiers |
 | `make test` | pytest with line coverage (writes coverage.json) |
 | `make lint` / `make typecheck` | ruff check, ruff format --check, style rules / mypy --strict |
-| `make ci` | lint, typecheck, test, offline demo (what CI runs) |
+| `make ci` | lint, typecheck, test, offline demo (the main step of CI's ci job) |
+| `make preflight` | every step of both CI jobs, on the local Python; run before every push |
 | `make demo` | offline demo from recorded fixtures, compared with its golden output |
 | `make prereg-verify` | preregistration chain and ordering checks |
 | `make claimcheck` / `make freshness` | every result number traces to an artifact / re-derive live numbers |
