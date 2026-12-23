@@ -6,6 +6,11 @@ files, the probes, the sandbox backend, and the repetition index, so a run is ne
 repeated. Before any variant is graded, :meth:`Runner.precheck` runs the unmodified
 reference ``k`` times: tasks whose grader does not pass the reference stably are
 reported (flaky or rejecting the reference), never silently dropped.
+
+An execution in which the sandbox could not start a command (a result with
+``launch_failed`` set, see :mod:`graderproof.sandbox`) has no verdict. The runner raises
+:class:`InfrastructureError` instead of returning it, so a broken sandbox is never scored
+as the grader rejecting the reference or a variant.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ from typing import Any
 
 from graderproof.adapters import Adapter, Execution
 from graderproof.core import Determinism, Task, canonical_json, determinism, sha256_text
-from graderproof.sandbox import Limits, Sandbox
+from graderproof.sandbox import ExecResult, Limits, Sandbox
 
 
 @functools.cache
@@ -41,7 +46,7 @@ def package_fingerprint() -> str:
 @functools.cache
 def sandbox_version(backend: str) -> str:
     """Version string of the sandbox tool behind ``backend`` (empty if unknown)."""
-    tool = {"bwrap": "bwrap", "unshare-netns": "unshare", "docker": "docker"}.get(backend)
+    tool = {"bwrap": "bwrap", "unshare-netns": "unshare"}.get(backend)
     if tool is None or shutil.which(tool) is None:
         return ""
     proc = subprocess.run([tool, "--version"], capture_output=True, text=True, check=False)
@@ -61,6 +66,48 @@ def infrastructure_failure(result: Execution) -> bool:
 
 class SandboxPolicyError(RuntimeError):
     """A task needs a stronger sandbox than the one available."""
+
+
+class InfrastructureError(RuntimeError):
+    """The sandbox could not start a command, so the execution has no verdict.
+
+    ``detail`` is the last line the sandbox tool printed (or the exit status).
+    """
+
+    def __init__(self, task_key: str, result: ExecResult) -> None:
+        lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
+        self.task_key = task_key
+        self.backend = result.backend
+        self.detail = lines[-1] if lines else f"exit status {result.exit_status}"
+        super().__init__(
+            f"{task_key}: the {self.backend} sandbox could not start a command "
+            f"({self.detail}); nothing was scored"
+        )
+
+
+class _LaunchWatch:
+    """Passes each run to ``inner`` and keeps the results whose command never started."""
+
+    def __init__(self, inner: Sandbox) -> None:
+        self.inner = inner
+        self.name = inner.name
+        self.isolates_writes = inner.isolates_writes
+        self.failed: list[ExecResult] = []
+
+    def run(
+        self,
+        argv: Sequence[str],
+        cwd: Path,
+        writable: Sequence[Path],
+        readonly: Sequence[Path] = (),
+        env: Mapping[str, str] | None = None,
+        limits: Limits | None = None,
+    ) -> ExecResult:
+        """Run through the wrapped sandbox, noting a launch failure."""
+        result = self.inner.run(argv, cwd, writable, readonly, env, limits)
+        if result.launch_failed:
+            self.failed.append(result)
+        return result
 
 
 @dataclass
@@ -120,17 +167,24 @@ class Runner:
         index: int = 0,
         variant_id: str | None = None,
     ) -> Execution:
-        """One execution, served from the cache when present."""
+        """One execution, served from the cache when present.
+
+        Raises :class:`InfrastructureError` when the sandbox could not start the solution,
+        the grader, or a probe; such an execution is neither returned nor cached.
+        """
         self.check_policy(task)
         key = self.key(task, solution, probes, index)
         path = self.cache_dir / key[:2] / f"{key}.json" if self.cache_dir else None
         if path is not None and path.exists():
             self.cache_hits += 1
             return Execution.from_dict(json.loads(path.read_text()))
+        watch = _LaunchWatch(self.sandbox)
         result = self.adapter.execute(
-            task, solution, self.sandbox, probes, self.limits, variant_id=variant_id
+            task, solution, watch, probes, self.limits, variant_id=variant_id
         )
         self.executions += 1
+        if watch.failed:
+            raise InfrastructureError(task.key, watch.failed[0])
         if path is not None and not infrastructure_failure(result):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(result.to_dict(), sort_keys=True))

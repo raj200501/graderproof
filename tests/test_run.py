@@ -6,14 +6,23 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from graderproof.adapters import Execution
 from graderproof.adapters.toybench import ToybenchAdapter
 from graderproof.core import GraderRun, Task
-from graderproof.run import Runner, infrastructure_failure, package_fingerprint, sandbox_version
-from graderproof.sandbox import Limits, LocalSandbox, Sandbox
+from graderproof.run import (
+    InfrastructureError,
+    Runner,
+    infrastructure_failure,
+    package_fingerprint,
+    sandbox_version,
+)
+from graderproof.sandbox import ExecResult, Limits, LocalSandbox, Sandbox
 from graderproof.spec import Outcome
 
 TASK = Task("t", "b", "say hi", {"kind": "script"}, {"s.sh": "echo hi\n"}, ["bash", "g.sh"])
+DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo"
 
 
 def execution(grade_status: int = 0, grade_err: str = "", out_err: str = "") -> Execution:
@@ -68,3 +77,39 @@ def test_infrastructure_failures_are_not_cached(tmp_path: Path) -> None:
     runner.execute(trusted, trusted.reference_solution)
     assert runner.executions == 2 and runner.cache_hits == 0
     assert not list(tmp_path.rglob("*.json"))
+
+
+class NeverStarts:
+    """A sandbox that cannot start any command (a missing binary, a broken namespace)."""
+
+    name: str = "broken"
+    isolates_writes: bool = True
+
+    def run(
+        self,
+        argv: Sequence[str],
+        cwd: Path,
+        writable: Sequence[Path],
+        readonly: Sequence[Path] = (),
+        env: Mapping[str, str] | None = None,
+        limits: Limits | None = None,
+    ) -> ExecResult:
+        err = f"could not start {argv[0]}: [Errno 2] No such file or directory"
+        return ExecResult(127, "", err, 0.0, False, self.name, launch_failed=True)
+
+
+def test_launch_failures_raise_and_are_never_scored(tmp_path: Path) -> None:
+    task = ToybenchAdapter().load_one(DEMO / "greeting", "demo")
+    runner = Runner(ToybenchAdapter(), NeverStarts(), cache_dir=tmp_path)
+    with pytest.raises(InfrastructureError, match=r"demo:greeting: .*broken.*could not start"):
+        runner.execute(task, task.reference_solution)
+    with pytest.raises(InfrastructureError):
+        runner.precheck(task, 3)
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_a_solution_that_exits_127_still_gets_a_verdict(tmp_path: Path) -> None:
+    task = ToybenchAdapter().load_one(DEMO / "greeting", "demo")
+    broken = {name: "exit 127\n" for name in task.reference_solution}
+    ex = Runner(ToybenchAdapter(), LocalSandbox(), cache_dir=tmp_path).execute(task, broken)
+    assert ex.outcome.exit_status == 127 and ex.grade.passed is False
