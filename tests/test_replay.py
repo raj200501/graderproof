@@ -272,3 +272,20 @@ def test_banked_record_is_relative_and_carries_provenance(tmp_path: Path) -> Non
     assert prov["replayed_commit"] == "abc123" and prov["created_utc"] == "2026-12-23T00:00:00Z"
     assert prov["compared_at_commit"] is None and prov["git_dirty"] is None  # not a git checkout
     assert rc.relative(tmp_path / "elsewhere", root) == str(tmp_path / "elsewhere")
+
+
+def test_the_banked_replay_record_reproduces_the_frozen_audit() -> None:
+    repo = Path(__file__).resolve().parent.parent
+    record = json.loads((repo / "artifacts" / "e0" / "replay.json").read_text(encoding="utf-8"))
+    summary = json.loads((repo / "artifacts" / "e0" / "summary.json").read_text(encoding="utf-8"))
+    assert record["schema"] == rc.SCHEMA and not record["strict"]
+    assert record["verdict"] in ("match", "match-except-witness-hashes")
+    assert record["tasks"]["identical_bytes"] and record["summary"]["aggregate_identical"]
+    assert record["variants"]["other_differences"] == 0
+    assert (
+        record["variants"]["n_missing_from_replay"] == record["variants"]["n_extra_in_replay"] == 0
+    )
+    assert record["banked_dir"] == "artifacts/e0" and not record["replay_dir"].startswith("/")
+    prov = record["provenance"]
+    assert prov["replayed_commit"] == summary["provenance"]["git_sha"]
+    assert prov["git_dirty"] is False
