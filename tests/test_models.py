@@ -67,6 +67,38 @@ def test_disabled_client_blocks(tmp_path: Path) -> None:
     assert c.used_today("single_call") == 0
 
 
+def test_blocked_calls_name_the_request_and_what_is_missing(tmp_path: Path) -> None:
+    c = models.ModelClient(tmp_path / "s", tmp_path / "l.jsonl", tmp_path / "b.toml", disabled=True)
+    with pytest.raises(models.ModelCallBlockedError) as exc:
+        c.batch("review", "v1", "i", SCHEMA, [{"id": "x"}])
+    h = exc.value.request_hash
+    assert exc.value.purpose == "review" and len(h) == 64
+    text = str(exc.value)
+    assert f"review/{h[:12]}" in text and "no recorded response" in text
+    answer(c, h, {"x": {"verdict": "a"}})
+    with pytest.raises(models.ModelCallBlockedError) as exc2:
+        c.batch("review", "v1", "i", SCHEMA, [{"id": "x"}])
+    text = str(exc2.value)
+    assert "not ingested" in text and str(c.ledger) in text and "models ingest" in text
+    assert not (c.store / "requests").exists()
+
+
+def test_budget_problems_name_the_file(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.toml"
+    bad.write_text("claude_single_calls_per_day = \n")
+    with pytest.raises(ValueError, match=r"bad\.toml"):
+        models.load_caps(bad)
+    partial = tmp_path / "partial.toml"
+    partial.write_text("claude_single_calls_per_day = 3\n")
+    with pytest.raises(ValueError, match=r"partial.toml.*claude_agent_runs_per_day"):
+        models.load_caps(partial)
+
+
+def test_pending_work_counts_requests_in_words() -> None:
+    assert str(models.PendingWorkError(["a"])) == "1 model request pending"
+    assert str(models.PendingWorkError(["a", "b"])) == "2 model requests pending"
+
+
 def test_invalid_response_rejected(client: models.ModelClient) -> None:
     with pytest.raises(models.PendingResponseError) as exc:
         client.batch("p", "v1", "i", SCHEMA, [{"id": "x"}])
