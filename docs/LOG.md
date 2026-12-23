@@ -2,6 +2,15 @@
 
 History moved out of STATUS.md, newest first. Written by the build agents as they worked, so it records the constraints of the build environment along with the results.
 
+## 2026-12-23, goal_turn 11: no more CI failure emails
+
+- Raj reported failure emails from this repository and asked for no more, then the wrap-up. Both came from runs for 052b3ec and 6e56937 on the session branch. Every Linux job in them passed, but GitHub found no hosted macOS runner for the informational `demo-macos` job within its 15 minutes, and a job that never starts fails its run whatever `continue-on-error` says. The macOS demo now has its own workflow, started by hand (D68), and a test fails if any push-triggered workflow needs a macOS runner.
+- A read-only audit workflow looked for anything else that could fail a future push with no code change: date-dependent checks, flaky or environment-dependent tests, and GitHub Actions changes, with a second agent trying to refute each finding. Every CI command was also run with the clock one and three years ahead. Under libfaketime everything passed three years ahead; one year ahead, sandbox launches failed with EINVAL, as they also did at a zero offset, so libfaketime causes that. Shifting only the test process's clock with time-machine gave the same suite result as today at both offsets. No date-dependent check was found.
+- What moves under the workflow is now pinned to what CI last passed with (D69): the runner image (`ubuntu-26.04`), uv (0.14.0), the three actions (the commits their tags gave every job for b23486a), git's default object format (`GIT_DEFAULT_HASH: sha1`), and the build backend (`[tool.uv] build-constraint-dependencies`, recorded in uv.lock). The `ci` job may take 20 minutes instead of 10, the license classifier that PEP 639 deprecates is gone, the review tests create SHA-1 repositories explicitly, and the output truncation test's quick run has its own time limit. Tests check each of these.
+- Before the push, both CI jobs ran from fresh clones with uv 0.14.0, the system Pythons, and empty caches, as on a cold runner: `make ci` on 3.11 and 3.12, the secrets scan, and every integrity check passed.
+- Housekeeping: six merged worktrees and their local branches, left by goal_turn 10's agents, were removed. The remote has only main and the session branch.
+- No single calls through the client wrapper and no review run.
+
 ## 2026-12-23, goal_turn 10: improvement loop, merges to main, public cleanup
 
 - Raj asked for a self-paced loop of audits and fixes with as many agents as needed, commits under Raj's name (each with a Co-Authored-By trailer for Claude), and a final cleanup of main for public viewing; at the end, to merge to main, audit main as a first-time visitor would see it, and fix what that finds.

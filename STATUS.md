@@ -1,4 +1,4 @@
-goal_turn: 10
+goal_turn: 11
 STATE: ACTIVE
 
 # graderproof status
@@ -9,11 +9,11 @@ Updated 2026-12-23. History lives in docs/LOG.md.
 
 ## Gates (from `python tools/ship_check.py --fast`; only a full run counts)
 
-Fast check on 444ca2c (2026-12-23, the last code commit of this session): **9/14**. G5, G7, G8, G9, and G12 fail. GitHub Actions CI is green on main, including the macOS demo job (D65, D66).
+Fast check on 2be22d4 (2026-12-23, the last code commit of this session): **9/14**. G5, G7, G8, G9, and G12 fail. GitHub Actions CI runs on every push on Linux, with everything that moves under it pinned (D69); the macOS demo runs when started by hand (D68).
 
 | Gate | State | Evidence or blocker |
 |---|---|---|
-| G1 Build and tests | PASS | 978 tests pass (8 skipped); core line coverage 99.3% over 30 files |
+| G1 Build and tests | PASS | 982 tests pass (8 skipped); core line coverage 99.3% over 30 files |
 | G2 Static quality | PASS | ruff, ruff format, mypy --strict clean; every ignore has a reason. It failed from e0992d9 to 7a1bec4 on a type-ignore without a reason, which `make ci` did not check; `make test` now runs G2's source scans (CORRECTIONS.md) |
 | G3 CI parity | PASS | ci.yml runs `make ci` on 3.11 and 3.12; parts pass |
 | G4 Offline demo | PASS | under `unshare -rn`, no ledger change, matches the golden output |
@@ -30,7 +30,7 @@ Fast check on 444ca2c (2026-12-23, the last code commit of this session): **9/14
 
 ## Now
 
-main carries everything from this session (fast-forwarded, never forced) and is ready for public readers. A first-visitor audit by a read-only subagent drove a last README pass (D67): the first screen states the HumanEval result, the E0 negative result, and the false-reject null in plain words with their figures; one Status and roadmap section tells the tau2-bench and BFCL restart once; `make verify` is the visitor's check. The demo explains its own output, the library API is documented and tested, and every CI job is green on Linux and macOS. The remaining gates need model-call days or a review, not code: tau2-bench and BFCL restart under a new amendment (G7), HumanEval needs E4 (G8), E5 needs its runner (G9), and G12 needs a review of the final head. G5 is a preregistered negative result and stays failed.
+main carries everything from this session (fast-forwarded, never forced) and is ready for public readers. A first-visitor audit by a read-only subagent drove a last README pass (D67): the first screen states the HumanEval result, the E0 negative result, and the false-reject null in plain words with their figures; one Status and roadmap section tells the tau2-bench and BFCL restart once; `make verify` is the visitor's check. The demo explains its own output, and the library API is documented and tested. CI runs on every push on Linux, pinned to what it last passed with (D69); the macOS demo passed for b23486a and now runs when started by hand (D68). The remaining gates need model-call days or a review, not code: tau2-bench and BFCL restart under a new amendment (G7), HumanEval needs E4 (G8), E5 needs its runner (G9), and G12 needs a review of the final head. G5 is a preregistered negative result and stays failed.
 
 ## Next three actions
 
@@ -58,12 +58,13 @@ main carries everything from this session (fast-forwarded, never forced) and is 
 
 6. **Repository settings for public visitors** (Claude must not change settings). The About description and topics are set. Private vulnerability reporting is still off (`gh api repos/raj200501/graderproof/private-vulnerability-reporting` returns `"enabled": false`), and SECURITY.md's main route depends on it: enable it under Settings, Code security. Optionally set the website field to the report (`docs/REPORT.md`).
 7. **Commit credit.** Every commit on main is authored as Raj (65059626+raj200501@users.noreply.github.com), so each counts toward the contribution graph, except the 8 bootstrap commits of 2026-10-23, which are authored as "Claude <noreply@anthropic.com>". Re-crediting them would need a history rewrite and a force-push of main, which only Raj can authorize and which is not recommended for a public repository.
+8. **CI notifications.** The two runs for 052b3ec and 6e56937 stay marked failed in the Actions history; re-running them would retry a macOS job that may again find no runner. Which Actions emails arrive is a personal GitHub setting (Settings, Notifications, Actions), which only you can change.
 
 ## Changed this turn
 
-- Merged two waves of audited fixes (D58 to D64), tightened G14 and G5 (D61), banked the E0 duplicate check and the offline E0 replay, reworked the demo output, exported the library API with a tested README snippet, fixed the macOS demo (D65, D66), and recolored the figures for GitHub's light and dark themes. Details in docs/LOG.md (goal_turn 10).
-- main fast-forwarded to the session branch; all CI jobs green there, macOS included.
-- README restructured for first-time readers after a first-visitor audit (D67); the false authorship sentence and the G2 regression corrected (CORRECTIONS.md); the report lost its internal notes and gained the HumanEval figure.
+- CI failure emails stopped at their cause. Twice on 2026-12-23 GitHub found no macOS runner for the informational macOS job, which marked those runs failed although every Linux job passed. The macOS demo now runs when started by hand (D68).
+- Everything that moves under the push-triggered workflow is pinned to what CI last passed with: the runner image, uv, the actions, git's object format, and the build backend. The `ci` job has a longer time limit, and two tests no longer depend on git's default format or on a half-second timer (D69). No date-dependent check was found with the clock up to three years ahead. Details in docs/LOG.md (goal_turn 11).
+- main fast-forwarded to the session branch after CI passed there (never forced).
 
 ## Blocked
 
