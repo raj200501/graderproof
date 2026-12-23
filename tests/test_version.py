@@ -98,3 +98,27 @@ def test_an_uninstalled_source_tree_in_a_fresh_interpreter(tmp_path: Path) -> No
 def test_sandbox_helpers_do_not_import_package_metadata() -> None:
     code = "import sys, graderproof._runners; print('importlib.metadata' in sys.modules)"
     assert run_python(code) == "False"
+
+
+def test_sandbox_helpers_do_not_import_the_audit_pipeline() -> None:
+    """The library API is exported lazily (CQ-16): a sandbox helper loads none of it."""
+    code = (
+        "import sys, graderproof._runners; "
+        "print(any(m in sys.modules for m in graderproof._LAZY.values()))"
+    )
+    assert run_python(code) == "False"
+
+
+@pytest.mark.parametrize("name", sorted(graderproof._LAZY))
+def test_each_library_name_is_the_defining_modules_object(name: str) -> None:
+    import importlib
+
+    module = importlib.import_module(graderproof._LAZY[name])
+    assert getattr(graderproof, name) is getattr(module, name)
+    assert name in graderproof.__all__
+
+
+def test_an_unknown_name_is_still_an_attribute_error() -> None:
+    misspelled = "Auditer"  # type checkers reject graderproof.Auditer outright
+    with pytest.raises(AttributeError, match="no attribute 'Auditer'"):
+        getattr(graderproof, misspelled)

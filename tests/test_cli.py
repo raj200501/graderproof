@@ -200,6 +200,14 @@ def test_audit_pending_models_and_ingest(
     assert "ingested" in out and "ingested 1; 0 still unanswered" in out
 
 
+def last_line_error(capsys: pytest.CaptureFixture[str]) -> str:
+    """The stderr of a command that failed after printing progress notes: the error is
+    its last line, and there is no traceback."""
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    return err.strip().splitlines()[-1]
+
+
 def one_line_error(capsys: pytest.CaptureFixture[str]) -> str:
     """The stderr of a refused command: one line, no traceback."""
     err = capsys.readouterr().err
@@ -450,7 +458,11 @@ def test_demo_command_and_check(tmp_path: Path, capsys: pytest.CaptureFixture[st
         str(ROOT / "budget.toml"),
     ]
     assert main([*base, "--check", str(golden)]) == 0
-    assert capsys.readouterr().out == golden.read_text()
+    out, err = capsys.readouterr()
+    assert out == golden.read_text()
+    notes = err.strip().splitlines()
+    assert "graderproof demo: auditing the demo tasks in" in notes[-2], err
+    assert notes[-1] == f"graderproof demo: output matches {golden}"
     assert main([*base, "--store", str(DEMO / "model_store"), "--check", str(golden)]) == 0
     capsys.readouterr()
     wrong = tmp_path / "wrong.txt"
@@ -465,9 +477,9 @@ def test_demo_command_and_check(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert "--ledger" in one_line_error(capsys)
     (tmp_path / "l").write_text("")
     assert main([*demo_empty, "--ledger", str(tmp_path / "l")]) == 1
-    assert "recorded response missing" in one_line_error(capsys)
+    assert "recorded response missing" in last_line_error(capsys)
     assert main([*base, "--store", str(tmp_path / "no-store")]) == 1
-    assert "recorded response missing" in one_line_error(capsys)
+    assert "recorded response missing" in last_line_error(capsys)
 
 
 def test_e0_score_writes_under_runs_by_default(

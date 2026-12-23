@@ -801,8 +801,9 @@ def cmd_models(args: argparse.Namespace) -> int:
 
 def cmd_demo(args: argparse.Namespace) -> int:
     """``graderproof demo``."""
-    from graderproof.demo import run_demo
+    from graderproof.demo import demo_sandbox, run_demo
     from graderproof.models import ModelCallBlockedError
+    from graderproof.sandbox import LocalSandbox
 
     if not args.tasks.is_dir():
         raise CliError(
@@ -814,8 +815,20 @@ def cmd_demo(args: argparse.Namespace) -> int:
             f"ledger {args.ledger} not found; run from the repository root or pass --ledger"
         )
     store = args.store if args.store is not None else args.tasks / "model_store"
+    sandbox = demo_sandbox()
+    if isinstance(sandbox, LocalSandbox):
+        print(
+            "graderproof demo: no bubblewrap or network namespace on this machine, so the "
+            "demo's own tasks run without a sandbox",
+            file=sys.stderr,
+        )
+    print(
+        f"graderproof demo: auditing the demo tasks in {args.tasks} (sandbox {sandbox.name}, "
+        "recorded model responses, no network); this takes under a minute",
+        file=sys.stderr,
+    )
     try:
-        text = run_demo(args.tasks, store, args.ledger, args.budget)
+        text = run_demo(args.tasks, store, args.ledger, args.budget, sandbox=sandbox)
     except ModelCallBlockedError as exc:
         print(f"graderproof demo: recorded response missing: {exc}", file=sys.stderr)
         return 1
@@ -828,6 +841,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
             )
             sys.stderr.write("graderproof demo: output differs from golden\n" + "".join(diff))
             return 1
+        print(f"graderproof demo: output matches {args.check}", file=sys.stderr)
     return 0
 
 

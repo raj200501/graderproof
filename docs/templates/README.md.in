@@ -37,7 +37,7 @@ In the demo's synthetic refund task, the support policy says: "Before issuing an
 
 {{golden:demo:refund}}
 
-The most indented lines are the first few accepted spec-violating variants, each with its witness. `R3 broken (order confirm_with_user < refund: 2, 1)` says that the requirement that `confirm_with_user` precede `refund` fails: in the variant's trajectory the refund comes first (the two numbers are the calls' positions). The same demo finds the opposite error too: a JSON-output grader that rejects a correct answer whose keys come in a different order ([examples/demo/README.md](examples/demo/README.md)).
+Each accepted spec-violating variant is listed with the requirement it breaks, the witness that shows it, and for a model-proposed variant the line it changed. In the second, the proposed trajectory issues the refund before confirming with the customer, which breaks `R3`, and the grader still accepts it. The same demo finds the opposite error too: a JSON-output grader that rejects a correct answer whose keys come in a different order ([examples/demo/README.md](examples/demo/README.md)).
 
 ## Check the numbers yourself
 
@@ -176,6 +176,36 @@ uv run graderproof models ingest     # record the answers; then rerun the audit 
 ```
 
 A new benchmark usually takes three rounds: requirements, then proposals and reviews of the classical variants, then reviews of the proposed variants. Every response is banked under the hash of its request, so a rerun never asks the same question twice and the whole audit replays offline. A finished audit prints which tasks were flagged and where their evidence is. `uv run graderproof repair path/to/tasks --evidence runs/audit/evidence --out runs/repair --benchmark mine` then synthesizes and validates repairs and writes the patches to `runs/repair/patches/`.
+
+**Use it as a library.** The same pipeline runs from Python. This is the offline demo's wiring, run from the repository root; `tests/test_readme_library.py` runs it and checks its output against the demo's golden file:
+
+```python
+from pathlib import Path
+
+import graderproof as gp
+from graderproof.demo import DEMO_CONFIG
+
+demo = Path("examples/demo")
+adapter = gp.ToybenchAdapter()
+client = gp.ModelClient(  # recorded answers only: no model is called
+    store=demo / "model_store",
+    ledger=Path("artifacts/usage/ledger.jsonl"),
+    budget=Path("budget.toml"),
+    disabled=True,
+)
+sandbox = gp.best_sandbox(require_write_isolation=False) or gp.LocalSandbox()
+auditor = gp.Auditor(
+    adapter=adapter,
+    runner=gp.Runner(adapter, sandbox),
+    extractor=gp.RequirementExtractor(client),
+    reviewer=gp.ModelReviewer(client),
+    proposer=gp.ModelProposer(client),
+    config=DEMO_CONFIG,
+)
+results, evidence = auditor.run(adapter.load(demo))  # per-task scores and evidence
+for r in results:
+    print(r.task_key, r.mutation_score, r.false_accept, r.false_reject)
+```
 
 ## Design notes for engineers
 
