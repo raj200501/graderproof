@@ -15,6 +15,7 @@ import review
 import secrets_scan
 import ship_check
 import style_check
+import yaml
 
 EM_DASH = chr(0x2014)
 HYPE = "ground" + "breaking"  # split so this file passes the hype-word check it tests
@@ -399,6 +400,37 @@ def test_headings_and_sections_skip_code_fences() -> None:
     assert "x" in ship_check.section(md, "key results")
     assert "y" in ship_check.section(md, "key results")
     assert ship_check.section(md, "absent") == ""
+
+
+def test_ci_workflow_runs_the_integrity_checks_on_every_branch() -> None:
+    """CQ-02, PR-02, PR-12, PR-05: CI enforces the integrity checks, not only make ci."""
+    repo = Path(__file__).resolve().parent.parent
+    doc = yaml.safe_load((repo / ".github" / "workflows" / "ci.yml").read_text())
+    triggers = doc[True]  # YAML 1.1 reads the key `on` as true
+    assert triggers["push"] == {"branches": ["**"]}
+    assert "pull_request" in triggers and triggers["pull_request"] is None
+    jobs = doc["jobs"]
+
+    def runs(job: dict[str, Any]) -> list[str]:
+        return [str(s.get("run", "")) for s in job["steps"]]
+
+    def depth(job: dict[str, Any]) -> Any:
+        checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/c"))
+        return (checkout.get("with") or {}).get("fetch-depth")
+
+    assert {"3.11", "3.12"} <= set(jobs["ci"]["strategy"]["matrix"]["python-version"])
+    assert runs(jobs["ci"])[-2:] == ["make ci", "make secrets-scan"]
+    assert depth(jobs["ci"]) == 0
+    integrity = runs(jobs["integrity"])
+    for check in ("claimcheck", "freshness", "prereg-verify", "citecheck", "budget", "verify"):
+        assert f"make {check}" in integrity
+    assert "uv run --frozen python tools/e1_tables.py --check" in integrity
+    assert depth(jobs["integrity"]) == 0
+    assert jobs["integrity"]["env"]["GRADERPROOF_NO_MODEL_CALLS"] == "1"
+    macos = jobs["demo-macos"]
+    assert macos["runs-on"] == "macos-latest" and macos["continue-on-error"] is True
+    assert runs(macos)[-2:] == ["make setup", "make demo"]
+    assert "D21" in (repo / ".github" / "workflows" / "ci.yml").read_text()
 
 
 def test_makefile_tools_use_the_project_environment() -> None:
