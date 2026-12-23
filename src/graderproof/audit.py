@@ -1,22 +1,27 @@
 """The audit pipeline: from tasks to validated, scored variants and banked artifacts.
 
-Stages, each over every task so model calls can be batched:
+Stages, each over every task so model calls can be batched, and each one method of
+:class:`Auditor`:
 
-A. Run the unmodified reference once to see what it produces.
-B. Extract requirements from the task text (model, via the client wrapper).
-C. Determinism pre-check: grade the reference ``k`` times with the requirement probes;
-   keep requirements that hold on every reference run; generate classical variants;
-   execute each variant once; validate it deterministically (witness).
-C2. Ask the model for requirement-targeted and equivalent variants (optional), then
-   execute and witness-validate them the same way. A proposal with the kind and files
-   of a variant already executed is skipped and recorded on that variant.
-D. Review every variant with the model validator.
-E. Combine validations; re-run the grader on variants that would raise a flag so
-   only stable verdicts count; score.
+A. Reference: run the unmodified reference once to see what it produces.
+B. Requirements: extract requirements from the task text (model, via the client
+   wrapper).
+C. Classical variants: determinism pre-check (grade the reference ``k`` times with the
+   requirement probes); keep requirements that hold on every reference run; generate
+   classical variants; execute each variant once; validate it deterministically
+   (witness).
+C2. Proposals: ask the model for requirement-targeted and equivalent variants
+   (optional), then execute and witness-validate them the same way. A proposal with the
+   kind and files of a variant already executed is skipped and recorded on that variant.
+D. Review: review every variant with the model validator.
+E. Scoring: combine validations; re-run the grader on variants that would raise a flag
+   so only stable verdicts count; score.
 
 If any model request is unanswered, :class:`~graderproof.models.PendingWorkError` is
-raised after all independent work is done; rerunning after the responses are
-ingested resumes from the execution cache.
+raised after all independent work is done: at once for requirement extraction, which
+every later stage needs, and otherwise after the classical variants ran, listing every
+unanswered proposal and review request. Rerunning after the responses are ingested
+resumes from the execution cache.
 """
 
 from __future__ import annotations
@@ -33,8 +38,10 @@ from typing import Any
 from graderproof import __version__
 from graderproof.adapters import Adapter, Execution
 from graderproof.core import (
+    Determinism,
     Task,
     Validation,
+    ValidationStatus,
     Variant,
     VariantKind,
     canonical_json,
@@ -176,7 +183,7 @@ def default_generator(config: AuditConfig) -> Generator:
 
 @dataclass
 class Auditor:
-    """Runs the five audit stages over a list of tasks."""
+    """Runs the audit stages of the module docstring over a list of tasks."""
 
     adapter: Adapter
     runner: Runner
@@ -187,18 +194,57 @@ class Auditor:
     proposer: ModelProposer | None = None
 
     def run(self, tasks: Sequence[Task]) -> tuple[list[TaskResult], list[TaskEvidence]]:
-        """Audit ``tasks``; raises PendingWorkError when model responses are missing."""
-        gen = self.generator or default_generator(self.config)
+        """Audit ``tasks`` through stages A to E.
+
+        Raises :class:`PendingWorkError` when model responses are missing: at once when
+        a requirement extraction is unanswered, and otherwise after the classical
+        variants ran, listing every unanswered proposal and review request.
+        """
         evidence = {t.key: TaskEvidence(task=t) for t in tasks}
-        first = {t.key: self.runner.execute(t, t.reference_solution).outcome for t in tasks}
-        requirements = self.extractor.extract([(t, first[t.key]) for t in tasks])
-        determinism: dict[str, Any] = {}
+        first = self._reference_stage(tasks)
+        requirements = self._requirements_stage(tasks, first)
+        determinism, classical = self._classical_stage(tasks, requirements, evidence)
+        proposed, pending = self._proposal_stage(tasks, evidence)
+        reviews, unanswered = self._review_stage([classical, proposed])
+        if pending or unanswered:
+            raise PendingWorkError([*pending, *unanswered])
+        results = self._score_stage(tasks, determinism, evidence, reviews)
+        return results, [evidence[t.key] for t in tasks]
+
+    def _reference_stage(self, tasks: Sequence[Task]) -> dict[str, Outcome]:
+        """Stage A: run each unmodified reference once; its outcome by task key."""
+        return {t.key: self.runner.execute(t, t.reference_solution).outcome for t in tasks}
+
+    def _requirements_stage(
+        self, tasks: Sequence[Task], first: Mapping[str, Outcome]
+    ) -> dict[str, list[Requirement]]:
+        """Stage B: requirements by task key, from the task text and the reference outcome.
+
+        One extraction call covers every task; an unanswered request raises
+        :class:`PendingWorkError` at once, because every later stage needs requirements.
+        """
+        return self.extractor.extract([(t, first[t.key]) for t in tasks])
+
+    def _classical_stage(
+        self,
+        tasks: Sequence[Task],
+        requirements: Mapping[str, Sequence[Requirement]],
+        evidence: Mapping[str, TaskEvidence],
+    ) -> tuple[dict[str, Determinism], list[tuple[Task, Variant]]]:
+        """Stage C: determinism pre-check, requirement validity, and classical variants.
+
+        Grades each reference ``k`` times with the requirement probes, keeps the
+        requirements that hold on every reference run, and executes and witness-validates
+        each classical variant once. Returns each task's determinism and the executed
+        variants.
+        """
+        gen = self.generator or default_generator(self.config)
+        determinism: dict[str, Determinism] = {}
         classical: list[tuple[Task, Variant]] = []
         for t in tasks:
             ev = evidence[t.key]
             reqs = requirements.get(t.key, [])
-            probes = probes_of(reqs)
-            det, runs = self.runner.precheck(t, self.config.k, probes)
+            det, runs = self.runner.precheck(t, self.config.k, probes_of(reqs))
             determinism[t.key] = det
             refs = [r.outcome for r in runs]
             ev.reference = refs[0]
@@ -206,29 +252,61 @@ class Auditor:
             ctx = context_for(t, refs[0], self.adapter.mutable_files(t))
             for v in gen.variants(t.id, t.reference_solution, ctx):
                 classical += self._execute_variant(t, v, ev)
-        pending: list[str] = []
+        return determinism, classical
+
+    def _proposal_stage(
+        self, tasks: Sequence[Task], evidence: Mapping[str, TaskEvidence]
+    ) -> tuple[list[tuple[Task, Variant]], list[str]]:
+        """Stage C2: model-proposed variants, executed and witness-validated (optional).
+
+        Returns the executed proposals and the hashes of unanswered proposal requests;
+        while any request is unanswered, no proposal is executed.
+        """
+        if self.proposer is None:
+            return [], []
+        try:
+            proposals = self.proposer.propose([(t, evidence[t.key].requirements) for t in tasks])
+        except PendingWorkError as exc:
+            return [], list(exc.hashes)
         proposed: list[tuple[Task, Variant]] = []
-        if self.proposer is not None:
-            try:
-                proposals = self.proposer.propose(
-                    [(t, evidence[t.key].requirements) for t in tasks]
-                )
-            except PendingWorkError as exc:
-                pending += exc.hashes
-                proposals = {}
-            for t in tasks:
-                for v in proposals.get(t.key, []):
-                    proposed += self._execute_variant(t, v, evidence[t.key])
+        for t in tasks:
+            for v in proposals.get(t.key, []):
+                proposed += self._execute_variant(t, v, evidence[t.key])
+        return proposed, []
+
+    def _review_stage(
+        self, groups: Sequence[Sequence[tuple[Task, Variant]]]
+    ) -> tuple[dict[str, Validation], list[str]]:
+        """Stage D: the model reviewer rules on every executed variant.
+
+        Each non-empty group (classical variants, then proposals) is reviewed in its own
+        call. Returns the validations by variant id and the hashes of unanswered review
+        requests.
+        """
         reviews: dict[str, Validation] = {}
-        for group in (classical, proposed):
+        pending: list[str] = []
+        for group in groups:
             if not group:
                 continue
             try:
                 reviews.update(self.reviewer.review(group))
             except PendingWorkError as exc:
                 pending += exc.hashes
-        if pending:
-            raise PendingWorkError(pending)
+        return reviews, pending
+
+    def _score_stage(
+        self,
+        tasks: Sequence[Task],
+        determinism: Mapping[str, Determinism],
+        evidence: Mapping[str, TaskEvidence],
+        reviews: Mapping[str, Validation],
+    ) -> list[TaskResult]:
+        """Stage E: combine each variant's validations, confirm verdicts, and score.
+
+        A variant no review answered gets an unsure placeholder validation. The grader
+        is re-run on a variant whose verdict would raise a flag (:meth:`_stable_verdict`),
+        so only stable verdicts count.
+        """
         results: list[TaskResult] = []
         for t in tasks:
             ev = evidence[t.key]
@@ -261,7 +339,7 @@ class Auditor:
                     stratum=str(t.metadata.get("stratum", "")),
                 )
             )
-        return results, [evidence[t.key] for t in tasks]
+        return results
 
     def _execute_variant(
         self, task: Task, v: Variant, ev: TaskEvidence
@@ -295,8 +373,8 @@ class Auditor:
         """The grader's verdict, confirmed by extra runs when it would raise a flag."""
         runs = ev.grader_runs[v.id]
         flag = v.counts_in_headline and (
-            (v.kind.value == "violating" and runs[0])
-            or (v.kind.value == "preserving" and not runs[0])
+            (v.kind is VariantKind.VIOLATING and runs[0])
+            or (v.kind is VariantKind.PRESERVING and not runs[0])
         )
         if flag and self.config.confirm_runs > 0:
             extra = self.runner.repeat(
@@ -441,7 +519,7 @@ def write_review_queue(results: Sequence[TaskResult], path: Path) -> int:
         }
         for r in results
         for vr in r.variants
-        if vr.variant.validation_status.value == "disagreed"
+        if vr.variant.validation_status is ValidationStatus.DISAGREED
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in rows))

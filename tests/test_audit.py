@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -12,7 +14,7 @@ from typing import Any
 import pytest
 import ship_check as sc
 
-from graderproof import demo
+from graderproof import audit, demo
 from graderproof.adapters.toybench import ToybenchAdapter
 from graderproof.audit import (
     AuditConfig,
@@ -295,3 +297,59 @@ def test_duplicate_variants_groups_same_kind_and_files() -> None:
     v = Variant("t", VariantKind.VIOLATING, "op", "", {"s.py": "x = 1\n"})
     assert content_key(v) == content_key(Variant("t", v.kind, "other", "d", dict(v.files)))
     assert content_key(v) != content_key(Variant("t", VariantKind.PRESERVING, "op", "", v.files))
+
+
+@dataclass
+class PendingProposer(ModelProposer):
+    """A stub proposer whose request is never answered."""
+
+    def propose(self, pairs: Sequence[tuple[Task, Sequence[Any]]]) -> dict[str, list[Variant]]:
+        raise PendingWorkError(["proposal-request"])
+
+
+@dataclass
+class PendingReviewer(ModelReviewer):
+    """A stub reviewer whose requests are never answered; it keeps each group it gets."""
+
+    groups: list[list[tuple[Task, Variant]]] = field(default_factory=list)
+
+    def review(self, pairs: Sequence[tuple[Task, Variant]]) -> dict[str, Validation]:
+        self.groups.append(list(pairs))
+        raise PendingWorkError([f"review-request-{len(self.groups)}"])
+
+
+def test_pending_proposals_and_reviews_raise_once_after_the_classical_variants(
+    tmp_path: Path,
+) -> None:
+    """The documented resume behavior (CQ-13): unanswered proposal and review requests
+    are collected and raised as one PendingWorkError once the classical variants have
+    run, and a rerun after the answers arrive is served from the execution cache."""
+    task = next(t for t in ToybenchAdapter().load(DEMO) if t.id == "greeting")
+    aud = auditor(tmp_path, DEMO / "model_store")
+    reviewer = aud.reviewer
+    stub = PendingReviewer(reviewer.client)
+    aud.reviewer, aud.proposer = stub, PendingProposer(reviewer.client)
+    with pytest.raises(PendingWorkError) as exc:
+        aud.run([task])
+    assert exc.value.hashes == ["proposal-request", "review-request-1"]
+    (group,) = stub.groups  # the classical variants: no proposal was executed
+    assert group and not {v.operator for _, v in group} & {"model-violating", "model-preserving"}
+    assert all([x.validator for x in v.validations] == [WITNESS_VALIDATOR] for _, v in group)
+    assert aud.runner.executions == demo.DEMO_CONFIG.k + len(group)
+    aud.reviewer, aud.proposer = reviewer, None
+    executed = aud.runner.executions
+    results, (ev,) = aud.run([task])
+    assert [v.id for v in ev.variants] == [v.id for _, v in group]
+    # nothing ran again but the confirmation runs of verdicts that raise a flag
+    confirmations = sum(len(runs) - 1 for runs in ev.grader_runs.values())
+    assert confirmations and aud.runner.executions - executed == confirmations
+    assert results[0].scorable and any(vr.counted for vr in results[0].variants)
+
+
+def test_each_stage_of_the_module_docstring_is_one_auditor_method() -> None:
+    """CQ-13: Auditor.run is split into one method per stage that the module docstring
+    names, and each method's docstring starts with its stage."""
+    named = re.findall(r"^(C2|[A-E])\. [A-Z]", audit.__doc__ or "", flags=re.MULTILINE)
+    assert named == ["A", "B", "C", "C2", "D", "E"]
+    docs = [inspect.getdoc(f) or "" for _, f in inspect.getmembers(Auditor, inspect.isfunction)]
+    assert [sum(d.startswith(f"Stage {s}: ") for d in docs) for s in named] == [1] * len(named)
