@@ -58,6 +58,7 @@ ALLOWLIST = claimcheck.ALLOWLIST
 TEMPLATES = "docs/templates"
 FIGURES = "docs/figures"
 MANIFEST = "artifacts/figures/manifest.json"
+GOLDEN = "tests/golden/demo_output.txt"  # the demo's committed output, checked by make demo
 GENERATOR = "tools/report.py"
 TOP_FIELDS = {"comment", "claims", "templates", "figures"}
 CLAIM_FIELDS = {"artifact", "path", "format", "note"}
@@ -604,6 +605,20 @@ def match_template(rel: str, pattern: str) -> str | None:
     return stem if stem and "/" not in stem else None
 
 
+def golden_block(golden: str, task: str) -> str | None:
+    """The block of ``task`` in the demo's golden output, from its header to the next blank line.
+
+    A block starts with the line ``task demo:<task>: ...``; None when there is no such task.
+    """
+    lines = golden.splitlines()
+    head = f"task demo:{task}:"
+    for i, line in enumerate(lines):
+        if line.startswith(head):
+            end = next((j for j in range(i, len(lines)) if not lines[j].strip()), len(lines))
+            return "\n".join(lines[i:end])
+    return None
+
+
 def render(
     text: str,
     template: str,
@@ -611,8 +626,14 @@ def render(
     spec: Spec,
     claims: dict[str, Claim],
     figures: dict[str, str],
+    golden: str | None = None,
 ) -> tuple[Rendered | None, list[str]]:
-    """Replace the placeholders of one template; append the generated-file banner."""
+    """Replace the placeholders of one template; append the generated-file banner.
+
+    ``{{golden:demo:TASK}}`` inlines that task's block of the demo's golden output
+    (:data:`GOLDEN`, passed as ``golden``) in a text fence. ``make demo`` checks the golden
+    file against a live run, and freshness re-renders every templated document.
+    """
     problems: list[str] = []
     counts = {"claim": 0, "figure": 0}
 
@@ -641,6 +662,13 @@ def render(
                 link = posixpath.relpath(path, posixpath.dirname(output) or ".")
                 return f"![{fig.alt}]({link})"
             return m.group(0)
+        if sep and kind == "golden":
+            source, _, task = name.partition(":")
+            block = golden_block(golden or "", task) if source == "demo" else None
+            if block is None:
+                problems.append(f"{template}: no block for {m.group(0)!r} in {GOLDEN}")
+                return m.group(0)
+            return f"```text\n{block}\n```"
         if NEAR_MISS_RE.match(body):
             problems.append(
                 f"{template}: malformed placeholder {m.group(0)!r} "
@@ -700,7 +728,9 @@ def render_templates(
             problems.append(f"{shown} and {docs[output].template} both render {output}")
             continue
         text = (tdir / rel).read_text(encoding="utf-8")
-        rendered, p = render(text, shown, output, spec, claims, figures)
+        gold = root / GOLDEN
+        golden = gold.read_text(encoding="utf-8") if gold.is_file() else None
+        rendered, p = render(text, shown, output, spec, claims, figures, golden)
         problems += p
         if rendered is not None:
             docs[output] = rendered

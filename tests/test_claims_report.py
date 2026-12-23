@@ -551,3 +551,40 @@ def test_run_and_main_output(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     assert report.run(root)[1] == 0
     assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before  # deterministic
+
+
+GOLDEN_SAMPLE = (
+    "graderproof demo: header\n\n"
+    "task demo:alpha: grader on reference stable_pass\n"
+    "  violating: broken\n\n"
+    "task demo:beta: grader on reference stable_pass\n"
+    "  preserving: fine\n"
+)
+
+
+def test_golden_block_cuts_one_task() -> None:
+    assert report.golden_block(GOLDEN_SAMPLE, "alpha") == (
+        "task demo:alpha: grader on reference stable_pass\n  violating: broken"
+    )
+    assert report.golden_block(GOLDEN_SAMPLE, "beta") == (
+        "task demo:beta: grader on reference stable_pass\n  preserving: fine"
+    )
+    assert report.golden_block(GOLDEN_SAMPLE, "gamma") is None
+
+
+def test_render_inlines_a_golden_block_in_a_text_fence() -> None:
+    spec = report.Spec()
+    rendered, problems = report.render(
+        "before\n{{golden:demo:alpha}}\nafter\n", "t.md.in", "out.md", spec, {}, {}, GOLDEN_SAMPLE
+    )
+    assert problems == [] and rendered is not None
+    assert (
+        "```text\ntask demo:alpha: grader on reference stable_pass\n  violating: broken\n```"
+        in (rendered.text)
+    )
+    _, problems = report.render(
+        "{{golden:demo:gamma}}\n", "t.md.in", "o.md", spec, {}, {}, GOLDEN_SAMPLE
+    )
+    assert problems and "no block" in problems[0]
+    _, problems = report.render("{{golden:demo:alpha}}\n", "t.md.in", "o.md", spec, {}, {}, None)
+    assert problems

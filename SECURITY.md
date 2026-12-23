@@ -6,8 +6,24 @@ Please report security problems privately through GitHub's private vulnerability
 
 ## Scope
 
-graderproof runs third-party graders, task repositories, and benchmark scripts. It is designed to run them only inside a sandbox: Docker with `--network none` when available, otherwise an OS sandbox (bubblewrap, `sandbox-exec`, or a user and network namespace) with writes limited to a temporary workspace and credentials removed from the environment. Under bubblewrap it also hides every home directory, `/root`, `/run`, and its `private/` directory, and on a host that runs it as root the sandboxed child drops to an unprivileged user (DECISIONS.md D48). Reports about sandbox escapes, credential exposure, or the tool running untrusted code outside its sandbox are in scope.
+graderproof runs third-party graders, task repositories, and benchmark scripts, and model-proposed variants of reference solutions. Reports about sandbox escapes, credential exposure, or the tool running untrusted code outside its sandbox are in scope.
+
+## How untrusted code runs
+
+| Backend | Isolation | Used for |
+|---|---|---|
+| bubblewrap (`bwrap`) | read-only view of the host; only the run's workspace writable; no network; private PID, IPC, and UTS namespaces; a fresh `/tmp`; every home directory, `/root`, `/run`, and graderproof's `private/` hidden; on a host that runs as root, the child drops to an unprivileged user (DECISIONS.md D48) | all third-party code |
+| user and network namespace (`unshare -rn`) | no network, but no write isolation | this project's own tasks only |
+| local | none beyond the scrubbed environment and limits | tests only |
+
+Every backend runs the child with a scrubbed environment (no tokens, API keys, SSH agent, or cloud credentials; `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`) and limits on CPU time, memory, file size, output, and wall-clock time. A task marked `third_party = true` in its `task.toml` is refused under any backend that does not isolate writes.
+
+## Known limitations
+
+- Under bubblewrap the rest of the host stays visible read-only, so world-readable files outside the hidden directories can be read by sandboxed code. Run audits of untrusted graders in a disposable VM or container, as an unprivileged user, and keep secrets out of world-readable files.
+- HumanEval's `reliability_guard()` is not a security boundary, as upstream says; isolation rests on bubblewrap.
+- On macOS and other hosts without bubblewrap, graderproof can run its own demo tasks but refuses third-party tasks.
 
 ## Grader weaknesses found by graderproof
 
-Task-level evidence about third-party benchmarks that are not yet fixed upstream (the variants, their witnesses, the grader output, and the model calls) is kept out of this repository; it lives in a git-ignored `private/` directory. What is published is aggregate statistics and one row per audited task, with counts and flags. Variant rows carry keyed ids and no operator names (`tools/publish_rows.py`), and an earlier version of the HumanEval rows, still in the history, used plain content hashes (DECISIONS.md D43 and D44). Disclosure to benchmark maintainers is handled by the repository owner, never automatically.
+Task-level evidence about third-party benchmarks that are not yet fixed upstream (the variants, their witnesses, the grader output, and the model calls) is kept out of this repository, in a git-ignored `private/` directory. What is published is aggregate statistics and one row per audited task, with counts and flags. Variant rows carry keyed ids and no operator names (`tools/publish_rows.py`); an earlier version of the HumanEval rows, still in the history, used plain content hashes (DECISIONS.md D43 and D44). Disclosure to benchmark maintainers is handled by the repository owner, never automatically.

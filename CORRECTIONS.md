@@ -2,6 +2,10 @@
 
 Every changed or withdrawn claim gets a dated entry here (non-negotiable 3): what was claimed, where, what changed, why, and the artifact behind the new claim.
 
+## 2026-12-23: toybench card rows relabeled
+
+The toybench grader card (docs/cards/toybench.md) labeled its first two rates "graders that accept at least one broken solution" and "graders that reject at least one correct solution". Both rates count flags before adjudication, including the flags the independent adjudicator ruled false positives (review item N10). The rows now say so. The card already gives precision before and after adjudication, and no number changes.
+
 ## 2026-11-25: tau2-bench and BFCL paused
 
 README.md and docs/REPORT.md said that E1/E2 on tau2-bench and BFCL was under way under the daily call cap, and that E3 and E4 on HumanEval waited only for model calls. The cloud build container was reclaimed with the private model stores and evidence those steps depended on (D47). The documents now say that both audits are paused until they restart under a new amendment, and that E3 and E4 on HumanEval need the lost evidence. No number changes.

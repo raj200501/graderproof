@@ -5,8 +5,8 @@ toybench is this project's own planted-ground-truth benchmark for E0 (`prereg/00
 | Measure | Value | Source |
 |---|---|---|
 | Tasks audited | 72<!--claim:e0.n_tasks--> | `artifacts/e0/results.json` |
-| Graders that accept at least one broken solution (task-level false accept) | 0.50<!--claim:e0.fa_rate--> (95% CI 0.38<!--claim:e0.fa_lo--> to 0.61<!--claim:e0.fa_hi-->) | `artifacts/e0/summary.json` |
-| Graders that reject at least one correct solution (task-level false reject) | 0.08<!--claim:e0.fr_rate--> (95% CI 0.03<!--claim:e0.fr_lo--> to 0.15<!--claim:e0.fr_hi-->) | `artifacts/e0/summary.json` |
+| Tasks flagged for a false accept, before adjudication (task-level rate) | 0.50<!--claim:e0.fa_rate--> (95% CI 0.38<!--claim:e0.fa_lo--> to 0.61<!--claim:e0.fa_hi-->) | `artifacts/e0/summary.json` |
+| Tasks flagged for a false reject, before adjudication (task-level rate) | 0.08<!--claim:e0.fr_rate--> (95% CI 0.03<!--claim:e0.fr_lo--> to 0.15<!--claim:e0.fr_hi-->) | `artifacts/e0/summary.json` |
 | Mean per-task mutation score | 0.88<!--claim:e0.mutation_mean--> | `artifacts/e0/summary.json` |
 | Variants counted (two agreeing validations and a witness) | 1,362<!--claim:e0.n_headline--> | `artifacts/e0/summary.json` |
 | Validator agreement | 0.90<!--claim:e0.agreement--> | `artifacts/e0/summary.json` |

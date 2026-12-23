@@ -17,7 +17,7 @@ Blocking issues: B1 (the E4 mutation score before and after repair was not repor
 | N7 | artifacts/e0/tables.json is never regenerated or compared, so the claims that read it are not re-derived from the rows | Open: no target regenerates artifacts/e0/tables.json and compares it; it regenerates byte-identically today. |
 | N8 | Model calls that are answered but never ingested are outside the ledger and the cap enforced in code | Open: answers made but never ingested sit outside the ledger; STATUS.md counts them, and every day stayed within the cap. |
 | N9 | Docs disagree on whether E1/E2 has started, and the report does not yet label prereg 0003 as a deviation | Fixed: docs/REPORT.md and README.md now say E1/E2 is under way with no results yet. |
-| N10 | The toybench card's plain-language rate labels count the two adjudicated false positives | Open: the toybench card counts the two adjudicated false positives in its plain-language task-level rates. |
+| N10 | The toybench card's plain-language rate labels count the two adjudicated false positives | Fixed on 2026-12-23: the card's rows now say they count flags before adjudication, and the card's adjudication section gives precision before and after. |
 | N11 | G5's 'every miss explained' check is a token match on the task id | Open: G5 checks only that each miss is named in docs/E0_MISSES.md; each miss has its own explained section today. |
 | N12 | The tsv-transpose patch notes do not say its flag was adjudicated a false positive | Open: the tsv-transpose patch notes do not mention the adjudication; README.md and docs/REPORT.md do. |
 | N13 | Checks not completed within the time box | To cover in the next review. |

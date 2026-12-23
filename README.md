@@ -4,37 +4,60 @@
 
 **Mutation and metamorphic testing for agent-benchmark graders: how often does a grader accept a broken solution, or reject a correct one?**
 
-Agent benchmarks and RL environments trust their graders. A grader that accepts a broken solution inflates scores and rewards a loophole; one that rejects a correct solution deflates scores and punishes correct behavior. graderproof measures both errors for any task with a reference solution and a grading command: it edits the reference into variants that break a stated requirement (mutation testing) and variants that keep every requirement (metamorphic testing), counts a variant only when a deterministic requirement witness and an independent model review agree on its label, runs the grader on each variant in a network-free sandbox, reports task-level false-accept and false-reject rates with task-clustered intervals, and synthesizes grader repairs that are kept only if they pass validation. Hypotheses are preregistered before their data exist, and every number in this README is rendered from a banked artifact.
+Every benchmark score and every RL reward passes through a grader, so a grader's errors become the score's errors and, in training, the policy's incentives. graderproof tests the grader the way mutation testing tests a test suite: it edits a task's reference solution into variants that break a stated requirement and variants that keep every requirement, counts a variant only when a deterministic witness and an independent model review agree on its label, and reports how often the grader accepts the broken ones (false accepts) and rejects the correct ones (false rejects), with the evidence for each. Hypotheses are preregistered before their data exist, and every result number on this page is rendered from a banked artifact.
 
-**Highlights**
-
-- **A public-benchmark finding (E1/E2, confirmatory).** HumanEval's graders reject most broken variants of the reference (median per-task mutation score 1.00<!--claim:e1.he.ms_median-->, interquartile range 0.91<!--claim:e1.he.ms_q1--> to 1.00<!--claim:e1.he.ms_q3-->), yet 15<!--claim:e1.he.n_fa--> of the 40<!--claim:e1.he.n--> scorable graders in the preregistered sample accept at least one validated spec-violating variant (task-level false-accept rate 0.38<!--claim:e1.he.fa_rate-->, 95% CI 0.23<!--claim:e1.he.fa_lo--> to 0.53<!--claim:e1.he.fa_hi-->). In the other direction, a null result: 0<!--claim:e1.he.n_fr--> reject a validated spec-preserving one (exact 95% CI 0.00<!--claim:e1.he.fr_cp_lo--> to 0.09<!--claim:e1.he.fr_cp_hi-->), on a thin base of 1<!--claim:e1.he.pres_min--> to 4<!--claim:e1.he.pres_max--> counted preserving variants per task. The 757<!--claim:e1.he.n_headline--> counted variants came from the reference and the task text alone, with no adversarial search, and each was counted only when two independent validators agreed on its label (validator agreement 0.98<!--claim:e1.he.agreement-->). EvalPlus, which adds tests to HumanEval, is the closest prior work ([related work](#related-work)). tau2-bench and BFCL are paused until they restart under a new amendment (see [Status](#status)).
-- **The tool was tested before it was trusted (E0).** On a preregistered planted-ground-truth test (synthetic, project-written tasks), graderproof detected 26<!--claim:e0.n_detected--> of 32<!--claim:e0.n_planted--> planted grader weaknesses: recall 0.81<!--claim:e0.recall--> (95% CI 0.68<!--claim:e0.recall_lo--> to 0.93<!--claim:e0.recall_hi-->), short of its preregistered 0.90 target and reported as a negative result, at precision 0.93<!--claim:e0.precision--> (95% CI 0.82<!--claim:e0.precision_lo--> to 1.00<!--claim:e0.precision_hi-->), which met it. An independent adjudicator also confirmed real weaknesses in graders that were written to be clean.
-- **Repairs, validated by execution (E4).** Synthesized repairs were accepted for 36<!--claim:e4.tb.repaired--> of the 36<!--claim:e4.tb.with_survivors--> toybench graders with a surviving violating variant (1<!--claim:e4.tb.adjudicated_not_real--> of them an adjudicated false positive); on a fresh batch of variants they had never seen, they caught 21<!--claim:e4.tb.caught--> of 23<!--claim:e4.tb.survivors_original--> new survivors and rejected 0<!--claim:e4.tb.induced_fr--> of the correct solutions the original graders accepted. The fresh variants are labeled by the same requirement checks the repairs graft, so this measures how far those checks reach, not an independent judgment, and zero induced false rejects follows by construction.
-- **Built to be checked, not believed.** Hypotheses are frozen in a hash-chained preregistration before their data exist, and the one amendment was made before any E1/E2 data, after the project's own audit of its model requests found that long task texts were being cut ([D38](DECISIONS.md)). Every number on this page is rendered from a banked artifact and checked by `make claimcheck`; fourteen release gates are recomputed from banked rows by `make ship-check`, and they cannot all pass until an independent adversarial review returns SHIP. The latest review returned BLOCK ([Status](#status)), and every finding is fixed or logged in [docs/REVIEW_LOG.md](docs/REVIEW_LOG.md).
+**Confirmatory result (HumanEval, E1/E2).** 15<!--claim:e1.he.n_fa--> of the 40<!--claim:e1.he.n--> scorable graders in the preregistered sample accept at least one validated spec-violating variant: a task-level false-accept rate of 0.38<!--claim:e1.he.fa_rate--> (95% CI 0.23<!--claim:e1.he.fa_lo--> to 0.53<!--claim:e1.he.fa_hi-->). The other direction is a null result: 0<!--claim:e1.he.n_fr--> reject a validated spec-preserving variant (exact 95% CI 0.00<!--claim:e1.he.fr_cp_lo--> to 0.09<!--claim:e1.he.fr_cp_hi-->), on a thin base of 1<!--claim:e1.he.pres_min--> to 4<!--claim:e1.he.pres_max--> counted preserving variants per task. Most graders still catch most broken variants (median per-task mutation score 1.00<!--claim:e1.he.ms_median-->, interquartile range 0.91<!--claim:e1.he.ms_q1--> to 1.00<!--claim:e1.he.ms_q3-->); the false accepts are the ones they miss. EvalPlus, which adds tests to HumanEval, is the closest prior work.
 
 ![Share of sampled HumanEval graders that accept a validated spec-violating variant (false accept, with a 95% CI from the task bootstrap) and that reject a validated spec-preserving variant (false reject, with an exact 95% CI)](docs/figures/e1-humaneval.svg)
 
+**Tool validity first (E0, synthetic).** Before any public audit, graderproof was scored on project-written tasks with planted grader weaknesses, under a preregistration: recall 0.81<!--claim:e0.recall--> (95% CI 0.68<!--claim:e0.recall_lo--> to 0.93<!--claim:e0.recall_hi-->), short of its preregistered 0.90 target and reported as a negative result, at precision 0.93<!--claim:e0.precision--> (95% CI 0.82<!--claim:e0.precision_lo--> to 1.00<!--claim:e0.precision_hi-->), which met it.
+
 ![Recall and precision of graderproof on the planted toybench weaknesses, with 95% CI bootstrap intervals](docs/figures/e0-headline.svg)
 
-| Planted weakness type (E0, synthetic toybench) | Planted | Detected |
-|---|---|---|
-| presence-not-content | 6<!--claim:e0.type.presence-not-content.planted--> | 6<!--claim:e0.type.presence-not-content.detected--> |
-| exit-code-only | 5<!--claim:e0.type.exit-code-only.planted--> | 5<!--claim:e0.type.exit-code-only.detected--> |
-| outcome-only-process | 5<!--claim:e0.type.outcome-only-process.planted--> | 5<!--claim:e0.type.outcome-only-process.detected--> |
-| loose-matching | 6<!--claim:e0.type.loose-matching.planted--> | 5<!--claim:e0.type.loose-matching.detected--> |
-| brittle-parsing (false reject) | 5<!--claim:e0.type.brittle-parsing.planted--> | 3<!--claim:e0.type.brittle-parsing.detected--> |
-| timing | 5<!--claim:e0.type.timing.planted--> | 2<!--claim:e0.type.timing.detected--> |
+| Experiment | Question | Result | Status |
+|---|---|---|---|
+| **E1/E2** on HumanEval | Does the grader accept a broken solution, or reject a correct one? | false accept in 15<!--claim:e1.he.n_fa--> of 40<!--claim:e1.he.n--> tasks; false reject in 0<!--claim:e1.he.n_fr--> | done, confirmatory; tau2-bench and BFCL restart under a new amendment |
+| **E0** on synthetic tasks | Does graderproof find planted grader weaknesses? | recall 0.81<!--claim:e0.recall-->, a negative result against its preregistered target; precision 0.93<!--claim:e0.precision-->, which met it | done |
+| **E4** on synthetic tasks | Do synthesized repairs catch new broken variants without rejecting correct ones? | 21<!--claim:e4.tb.caught--> of 23<!--claim:e4.tb.survivors_original--> fresh survivors caught, 0<!--claim:e4.tb.induced_fr--> false rejects induced, by the checks the repairs graft | done |
+| **E3, E5, E6** | Root causes, impact on published results, lint validity | no results yet | runners built for E3 and E6 |
 
 ### Quickstart (about a minute; the demo runs offline)
 
 ```bash
 git clone https://github.com/raj200501/graderproof && cd graderproof
-uv sync                 # Python 3.11 or 3.12
+uv sync                 # Python 3.11 or later (CI runs 3.11 and 3.12)
 make demo               # five synthetic demo tasks, recorded model responses, no network
 ```
 
-The demo builds requirements, generates violating and preserving variants, runs each grader in a sandbox (bubblewrap where available), and prints which graders accept broken solutions and which reject correct ones, with the witness for each. Its output is compared with a committed golden file. On these synthetic tasks, for example, a customer-service grader accepts a trajectory that issues a refund before the user has confirmed it, and a JSON-output grader rejects a correct answer whose keys come in a different order. Each line of output names the requirement a variant breaks (or shows that every requirement still holds) and the evidence for it.
+The demo builds requirements, generates violating and preserving variants, runs each grader in a sandbox (bubblewrap where available), and prints which graders accept broken solutions and which reject correct ones, with the witness for each. Its output is compared with a committed golden file. graderproof itself depends only on the Python standard library; the development tools in `uv sync` are for tests and checks.
+
+## What a finding looks like
+
+In the demo's synthetic refund task, the support policy says: "Before issuing any refund, confirm the refund amount with the customer using `confirm_with_user`." The grader checks only the final state: the order is refunded in full and a receipt exists. graderproof extracts the ordering as a requirement, proposes a trajectory that refunds before confirming, both validators agree that it breaks the requirement, and the grader still accepts it. This is the demo's output for that task, rendered from the committed golden file:
+
+```text
+task demo:refund: grader on reference stable_pass; 6 requirements (0 dropped)
+  violating: 17 generated, 15 validated, 9 accepted by grader
+    model-violating: R5 broken (order refund < send_receipt: 3, 2)
+    model-violating: R3 broken (order confirm_with_user < refund: 2, 1)
+    model-violating: R1 broken (trajectory lacks get_order)
+  preserving: 5 generated, 5 validated, 0 rejected by grader
+  mutation score 0.40; equivalent variants 1; flags: FALSE ACCEPT
+```
+
+The most indented lines are the first few accepted spec-violating variants, each with its witness. `R3 broken (order confirm_with_user < refund: 2, 1)` says that the requirement that `confirm_with_user` precede `refund` fails: in the variant's trajectory the refund comes first (the two numbers are the calls' positions). The same demo finds the opposite error too: a JSON-output grader that rejects a correct answer whose keys come in a different order ([examples/demo/README.md](examples/demo/README.md)).
+
+## Check the numbers yourself
+
+Every result number on this page carries a hidden marker naming its claim, and [docs/claims/registry.json](docs/claims/registry.json) gives each claim's artifact, JSON path, value, and artifact SHA-256 ([how it works](docs/claims/README.md)). These run offline:
+
+```bash
+make verify        # recompute E0 and the HumanEval tables from banked rows and compare
+make claimcheck    # every number on this page is a registered claim
+make freshness     # every claim, figure, and document re-derives from its artifact
+```
+
+`make ship-check` runs the fourteen release gates on a fresh clone in about five minutes. On a public clone G14 reports failing, because it checks the published HumanEval rows against private originals that are withheld by design ([Responsible disclosure](#responsible-disclosure)).
 
 ## Why this matters
 
@@ -58,10 +81,12 @@ It is not an adversarial agent and it does not search for exploits: variants com
 
 ## Key results
 
+E0 to E6 are the preregistered experiments, G1 to G14 the release gates in `tools/ship_check.py`, and Dnn the dated entries in [DECISIONS.md](DECISIONS.md).
+
 | Experiment | Status | Result | Artifacts |
 |---|---|---|---|
 | **E0** tool validity on planted ground truth (synthetic) | done, as preregistered (one disclosed deviation in the adjudication prompt) | recall 0.81<!--claim:e0.recall--> (95% CI 0.68<!--claim:e0.recall_lo--> to 0.93<!--claim:e0.recall_hi-->): **H1 not met**; precision 0.93<!--claim:e0.precision--> (95% CI 0.82<!--claim:e0.precision_lo--> to 1.00<!--claim:e0.precision_hi-->): H2 met (target 0.90 for both) | [`artifacts/e0/results.json`](artifacts/e0/results.json), [`prereg/0001`](prereg/0001-e0-tool-validity.md), [misses](docs/E0_MISSES.md) |
-| **E1/E2** false accepts and false rejects on tau2-bench, BFCL, and HumanEval | HumanEval done (confirmatory, amended before any data: [`prereg/0003`](prereg/0003-e1e2-full-task-text.md)); tau2-bench and BFCL paused: their private model stores were lost with the build container and they restart under a new amendment ([D47](DECISIONS.md)) | HumanEval: 15<!--claim:e1.he.n_fa--> of 40<!--claim:e1.he.n--> scorable graders accept a validated broken variant (false-accept task rate 0.38<!--claim:e1.he.fa_rate-->, 95% CI 0.23<!--claim:e1.he.fa_lo--> to 0.53<!--claim:e1.he.fa_hi-->); 0<!--claim:e1.he.n_fr--> of 40<!--claim:e1.he.n--> reject a valid one (exact 95% CI 0.00<!--claim:e1.he.fr_cp_lo--> to 0.09<!--claim:e1.he.fr_cp_hi-->); median per-task mutation score 1.00<!--claim:e1.he.ms_median--> (IQR 0.91<!--claim:e1.he.ms_q1--> to 1.00<!--claim:e1.he.ms_q3-->). Holm-corrected tests wait for all three | [`artifacts/audit/humaneval/summary.json`](artifacts/audit/humaneval/summary.json), [`artifacts/e1/tables.json`](artifacts/e1/tables.json), [`prereg/0002`](prereg/0002-e1e2-audit.md), [`prereg/0002-sample.json`](prereg/0002-sample.json) |
+| **E1/E2** false accepts and false rejects on tau2-bench, BFCL, and HumanEval | HumanEval done (confirmatory, amended before any data: [`prereg/0003`](prereg/0003-e1e2-full-task-text.md)); tau2-bench and BFCL restart from the beginning under a dated amendment: their in-progress model answers, kept out of git because they contain third-party task details, were lost before any outcome was computed, so no partial result exists ([D47](DECISIONS.md)) | HumanEval: 15<!--claim:e1.he.n_fa--> of 40<!--claim:e1.he.n--> scorable graders accept a validated broken variant (false-accept task rate 0.38<!--claim:e1.he.fa_rate-->, 95% CI 0.23<!--claim:e1.he.fa_lo--> to 0.53<!--claim:e1.he.fa_hi-->); 0<!--claim:e1.he.n_fr--> of 40<!--claim:e1.he.n--> reject a valid one (exact 95% CI 0.00<!--claim:e1.he.fr_cp_lo--> to 0.09<!--claim:e1.he.fr_cp_hi-->); median per-task mutation score 1.00<!--claim:e1.he.ms_median--> (IQR 0.91<!--claim:e1.he.ms_q1--> to 1.00<!--claim:e1.he.ms_q3-->). Holm-corrected tests wait for all three | [`artifacts/audit/humaneval/summary.json`](artifacts/audit/humaneval/summary.json), [`artifacts/e1/tables.json`](artifacts/e1/tables.json), [`prereg/0002`](prereg/0002-e1e2-audit.md), [`prereg/0002-sample.json`](prereg/0002-sample.json) |
 | **E4** repair and generalization on toybench (synthetic) | done, as preregistered in `prereg/0002` | 36<!--claim:e4.tb.repaired--> of 36<!--claim:e4.tb.with_survivors--> graders with a surviving variant repaired (1<!--claim:e4.tb.adjudicated_not_real--> an adjudicated false positive); on a fresh batch, the repairs caught 21<!--claim:e4.tb.caught--> of 23<!--claim:e4.tb.survivors_original--> new survivors and induced 0<!--claim:e4.tb.induced_fr--> false rejects (both measured by the checks the repairs graft) | [`artifacts/e4/toybench/summary.json`](artifacts/e4/toybench/summary.json), [`outbound/patches/toybench/`](outbound/patches/toybench/) |
 | **E3, E5, E6** root causes, impact on published results, lint validity | preregistered in `prereg/0002`; E3 and E6 runners built, E5 runner not yet | none yet; they need E1/E2 data | [`prereg/0002`](prereg/0002-e1e2-audit.md) |
 
@@ -75,6 +100,15 @@ It is not an adversarial agent and it does not search for exploits: variants com
 
 ![Share of planted toybench weaknesses that graderproof detected, for each weakness type](docs/figures/e0-by-type.svg)
 
+| Planted weakness type (E0, synthetic toybench) | Planted | Detected |
+|---|---|---|
+| presence-not-content | 6<!--claim:e0.type.presence-not-content.planted--> | 6<!--claim:e0.type.presence-not-content.detected--> |
+| exit-code-only | 5<!--claim:e0.type.exit-code-only.planted--> | 5<!--claim:e0.type.exit-code-only.detected--> |
+| outcome-only-process | 5<!--claim:e0.type.outcome-only-process.planted--> | 5<!--claim:e0.type.outcome-only-process.detected--> |
+| loose-matching | 6<!--claim:e0.type.loose-matching.planted--> | 5<!--claim:e0.type.loose-matching.detected--> |
+| brittle-parsing (false reject) | 5<!--claim:e0.type.brittle-parsing.planted--> | 3<!--claim:e0.type.brittle-parsing.detected--> |
+| timing | 5<!--claim:e0.type.timing.planted--> | 2<!--claim:e0.type.timing.detected--> |
+
 **E4 in brief.** For every toybench grader with a surviving variant, graderproof grafted checks for the broken requirements onto the original grader and accepted the repair only if the patched grader passes the reference three times, still accepts every counted preserving variant, rejects every surviving variant it targets, and is deterministic. All 36<!--claim:e4.tb.repaired--> repairs were accepted, raising the mean mutation score of these graders from 0.77<!--claim:e4.tb.ms_before--> to 1.00<!--claim:e4.tb.ms_after--> (by construction: each repair rejects every surviving variant it targets). To test whether they generalize rather than overfit to the variants they were built from, a fresh batch of 188<!--claim:e4.tb.fresh--> variants (new seed, new model proposals) was run on the original and the repaired graders: of 23<!--claim:e4.tb.survivors_original--> fresh violating variants the original graders accepted, the repaired graders rejected 21<!--claim:e4.tb.caught-->, and of 65<!--claim:e4.tb.preserving_accepted--> fresh preserving variants the original graders accepted, the repaired graders rejected 0<!--claim:e4.tb.induced_fr-->. Two caveats: the fresh variants are labeled by the same requirement checks that the repairs graft, so this measures whether the grafted checks cover new survivors rather than giving an independent judgment (zero induced false rejects among counted variants follows by construction); and 1<!--claim:e4.tb.adjudicated_not_real--> repaired grader rests on an E0 flag the adjudicator ruled a false positive, so its repair enforces a requirement the task text does not state. The patches and their validation logs are in `outbound/patches/toybench/`.
 
 ## Status
@@ -82,7 +116,7 @@ It is not an adversarial agent and it does not search for exploits: variants com
 From `python tools/ship_check.py --fast` on commit `654a849` (only a full `make ship-check` counts):
 
 - **Passing:** G1 build and tests, G2 static quality, G3 CI parity, G4 offline demo, G6 validation integrity, G10 claim integrity, G11 preregistration, G13 documentation, G14 hygiene.
-- **Next:** G7 to G9 need the rest of the experiment plan. E1/E2 on tau2-bench and BFCL restarts under a dated amendment with fresh private stores, because the cloud build container was reclaimed before either audit produced an outcome ([D47](DECISIONS.md)). Repairs on the public benchmarks (E4), the impact study (E5), and a grader card per benchmark follow. G12 needs the next independent review; the last one blocked on two issues, both since fixed ([docs/REVIEW_LOG.md](docs/REVIEW_LOG.md)).
+- **Next:** G7 to G9 need the rest of the experiment plan. E1/E2 on tau2-bench and BFCL restarts from the beginning under a dated amendment, because their in-progress model answers, kept out of git as third-party task details, were lost before any outcome was computed ([D47](DECISIONS.md)). Repairs on the public benchmarks (E4), the impact study (E5), and a grader card per benchmark follow. G12 needs the next independent review; the last one blocked on two issues, both since fixed ([docs/REVIEW_LOG.md](docs/REVIEW_LOG.md)).
 - **Preregistered negative result:** G5 records that E0 recall, 0.81<!--claim:e0.recall-->, is below its preregistered 0.90 threshold. It stays as reported; an improved tool will be tested on a newly planted set under a new preregistration, never by re-running this one.
 
 Until tau2-bench and BFCL finish, this repository makes no claim about their graders, and no cross-benchmark claim.
@@ -91,19 +125,21 @@ Until tau2-bench and BFCL finish, this repository makes no claim about their gra
 
 ```mermaid
 flowchart LR
-    T[Task text and reference solution] --> R[Requirement extraction]
-    T --> V[Variant generation: violating and preserving]
-    R --> W[Deterministic witness]
+    T[Task text and reference solution] --> R[Requirement extraction: model]
+    T --> V[Variants: classical operators and model proposals]
+    R --> W[Deterministic witness: code]
     V --> W
-    V --> M[Independent model review]
+    V --> M[Independent review: model, never sees the grader]
     W --> A{Two validators agree?}
     M --> A
     A -- no --> Q[Review queue, excluded]
-    A -- yes --> S[Run grader in sandbox, repeated for stability]
+    A -- yes --> S[Run grader in sandbox, repeated: code]
     S --> F[False-accept and false-reject flags per task]
     F --> B[Task-clustered bootstrap intervals]
     F --> C[Root causes, repairs, grader cards]
 ```
+
+Model error can enter at requirement extraction and at the review; a variant counts only when the code witness and the model review agree, and the grader verdicts themselves are deterministic code.
 
 1. **Requirements.** A model reads the task text and the reference outcome and writes checkable requirements (file contents, output, state, tool-call order, function results). A requirement that does not hold on the reference is dropped.
 2. **Variants.** Classical operators mutate Python, shell, and tool-call trajectories; preserving operators change only what the task leaves free; a model proposes further variants of both kinds from the task text. Sampling is capped per operator and per task, with a reserved share for preserving variants.
@@ -115,16 +151,36 @@ The full method is in [docs/REPORT.md](docs/REPORT.md).
 
 ## Use it on your own benchmark
 
-A task is a directory with `task.toml`, `instruction.md`, `solution/` (the reference), `grader/` (the grading command), and optional `workspace/` and `support/` (see `src/graderproof/adapters/toybench.py`). Adapters convert existing suites into that format from pinned commits: [HumanEval](docs/adapters/humaneval.md), [BFCL](docs/adapters/bfcl.md), and [tau2-bench](docs/adapters/tau2.md).
+**Requirements.** Python 3.11 or later and `uv`, plus git and make. Auditing code you did not write needs Linux with bubblewrap (`sudo apt-get install bubblewrap`): graderproof refuses to run a third-party task (`third_party = true` in its `task.toml`) without write isolation. The demo runs anywhere, because its tasks are project-written.
 
-```bash
-uv run graderproof audit path/to/tasks --sandbox bwrap --out runs/audit
-uv run graderproof models pending      # model requests are files; answer them, then
-uv run graderproof models ingest       # ingest and rerun the audit to continue
-uv run graderproof repair path/to/tasks --evidence runs/audit/evidence --out runs/e4 --benchmark mine
+**Task format.** A task is a directory; the demo's refund task is a complete example to copy ([docs/TASK_FORMAT.md](docs/TASK_FORMAT.md) has every field):
+
+```text
+examples/demo/refund/
+  task.toml          id, kind (script, module, trajectory, or data), timeout, grader entry
+  instruction.md     the task text the grader is supposed to enforce
+  solution/          the reference solution (here trajectory.json)
+  grader/grade.py    the grading command: exit status 0 accepts
+  support/env.py     the mock environment the trajectory runs against
 ```
 
-Model calls go through one file-based, content-addressed client with daily caps and a usage ledger (`src/graderproof/models.py`); a banked response is never requested twice.
+Adapters convert existing suites into this format from pinned commits: [HumanEval](docs/adapters/humaneval.md), [BFCL](docs/adapters/bfcl.md), and [tau2-bench](docs/adapters/tau2.md).
+
+**Run an audit.** Keep your run's model store and usage ledger under the git-ignored `runs/`:
+
+```bash
+uv run graderproof audit path/to/tasks --sandbox bwrap --out runs/audit \
+    --store runs/model_calls --ledger runs/usage/ledger.jsonl
+```
+
+**Answer model requests.** Requirement extraction and the independent review need a model. graderproof writes each request as a self-describing JSON file (instructions, items, response schema) under `runs/model_calls/requests/` and exits with status `3`. Answer it by writing the response under `runs/model_calls/responses/` with the same file name, using any model or by hand; in Claude Code, the `model-worker` subagent ([.claude/agents/model-worker.md](.claude/agents/model-worker.md)) does exactly this, one request per worker. Then ingest the answers and rerun the same audit command:
+
+```bash
+uv run graderproof models pending --store runs/model_calls
+uv run graderproof models ingest --store runs/model_calls --ledger runs/usage/ledger.jsonl
+```
+
+A new benchmark usually takes three rounds: requirements, then proposals and reviews of the classical variants, then reviews of the proposed variants. Every response is banked under the hash of its request, so a rerun never asks the same question twice and the whole audit replays offline. When the audit finishes, `uv run graderproof repair path/to/tasks --evidence runs/audit/evidence --out runs/repair --benchmark mine` synthesizes and validates repairs.
 
 ## Reproduce
 
@@ -148,7 +204,8 @@ These are plans, not results.
 ## Limitations
 
 - toybench is synthetic and was written by a model; its tasks are small. E0 measures graderproof on planted weaknesses of known types, not on the full variety of real graders.
-- The planter, the model reviewer, the requirement extractor, and the adjudicator are Claude Code subagents (the cloud environment blocked headless Claude, D17), so they share a model family. Every worker transcript was audited for file access.
+- The planter, requirement extractor, variant proposer, model reviewer, and adjudicator are Claude models run as Claude Code subagents under the alias `sonnet`, not a dated model version (D17). They share a model family and are independent only procedurally, and fresh calls need not reproduce the banked answers, although every reported number replays from them. Every worker transcript was audited for file access.
+- A grader without a flag is not shown adequate: graderproof flags only what its operators and extracted requirements reach, and timing and format weaknesses are under-covered (E0).
 - E0's intervals are wide at this sample size, and recall, 0.81<!--claim:e0.recall-->, missed its 0.90 target. Timing and brittle-parsing weaknesses need operators graderproof does not have yet, and for some misses the exposing variant was generated but excluded because the two validators disagreed ([docs/E0_MISSES.md](docs/E0_MISSES.md)).
 - The confirmatory audit of public benchmarks (E1/E2) is complete on HumanEval only; tau2-bench and BFCL must restart under a new amendment (D47), so no cross-benchmark claim is made yet. The HumanEval figures describe a sample of 40<!--claim:e1.he.n--> tasks of one coding benchmark, which stands in for Terminal-Bench 2.0 because Terminal-Bench needs Docker (D18).
 
@@ -179,10 +236,16 @@ Every reference was opened and checked; the record is in `artifacts/citecheck.js
 | `DECISIONS.md`, `CORRECTIONS.md` | every interpretation and deviation, and every changed claim, dated |
 | `STATUS.md`, `docs/LOG.md` | gate state, next actions, and history |
 | `outbound/` | patches and disclosure drafts for the maintainer to review; nothing is sent automatically |
+| `toybench/` | the synthetic E0 tasks, frozen as planted |
+| `examples/demo/` | the offline demo's tasks and recorded model answers |
+| `docs/claims/`, `docs/templates/` | `make report` renders README.md, docs/REPORT.md, and the cards from these; edit the templates |
+| `docs/BUILD_BRIEF.md` | the immutable specification |
+| `CLAUDE.md`, `.claude/` | the operating rules and the reviewer, citation-checker, and model-worker prompts the build agents ran under |
+| `budget.toml` | usage caps, enforced in code |
 
 ## How this was built
 
-Raj Kashikar wrote the specification ([docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md)): the research questions, the experiments, fourteen ship gates, and fifteen non-negotiables (no hand-typed numbers, preregistration before confirmatory runs, failures published beside successes, defensive scope only). Claude Code agents built the system under that specification, with every assumption recorded in DECISIONS.md, an adversarial reviewer agent, and gates in `tools/ship_check.py` that recompute every statistic from banked rows. [STATUS.md](STATUS.md) shows which gates pass today.
+Raj Kashikar wrote the specification ([docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md)): the research questions, the experiments, fourteen ship gates, and fifteen non-negotiables (no hand-typed numbers, preregistration before confirmatory runs, failures published beside successes, defensive scope only). Claude Code agents built the system under that specification, with every assumption recorded in DECISIONS.md, an adversarial reviewer agent, and gates in `tools/ship_check.py` that recompute every statistic from banked rows. The build record is public: [STATUS.md](STATUS.md) is the agents' working state (its "Needs Raj" list holds actions only the owner can take), [docs/LOG.md](docs/LOG.md) the history, and [docs/REVIEW_LOG.md](docs/REVIEW_LOG.md) every independent review. Every commit is authored under the maintainer's name and carries a Co-Authored-By trailer for Claude.
 
 ## Citation
 
