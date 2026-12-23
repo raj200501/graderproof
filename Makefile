@@ -12,8 +12,8 @@ RUN := $(UV) run --frozen
 PY ?= $(RUN) python
 SYSTEM_PY ?= python3
 
-.PHONY: help setup doctor test lint typecheck ci demo prereg-verify claimcheck freshness \
-	citecheck secrets-scan budget review report reproduce ship-check
+.PHONY: help setup doctor test lint typecheck ci demo verify prereg-verify claimcheck \
+	freshness citecheck secrets-scan budget review report reproduce ship-check
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
@@ -39,6 +39,9 @@ ci: lint typecheck test demo ## everything CI runs
 
 demo: ## offline demo from recorded fixtures (output must equal tests/golden/demo_output.txt)
 	@GRADERPROOF_NO_MODEL_CALLS=1 $(RUN) graderproof demo --check tests/golden/demo_output.txt
+
+verify: ## recompute the headline numbers from banked rows and compare (offline, seconds)
+	@GRADERPROOF_NO_MODEL_CALLS=1 $(PY) tools/verify.py
 
 prereg-verify: ## preregistration chain and ordering
 	$(PY) tools/prereg.py verify
