@@ -24,7 +24,7 @@ from graderproof.core import Task
 from graderproof.models import ModelClient
 from graderproof.run import Runner
 from graderproof.sandbox import LocalSandbox
-from graderproof.spec import Outcome, Requirement, holds
+from graderproof.spec import Outcome, Requirement, evaluate, holds, probe_key
 from graderproof.validate import ModelReviewer, RequirementExtractor
 from graderproof.variants.model import ModelProposer
 
@@ -157,6 +157,17 @@ def test_checker_reads_the_workspace_exactly_as_the_audit(tmp_path: Path) -> Non
     kinds = ", ".join(f'"{k}"' for k in repair.TRAJECTORY_KINDS)
     assert f"if kind in ({kinds}):" in inspect.getsource(ToybenchAdapter._execute)
     assert checker.TRAJECTORY_KINDS == repair.TRAJECTORY_KINDS
+
+
+def test_checker_quotes_values_as_the_audit_does(tmp_path: Path) -> None:
+    """The checker embeds spec, so a failure quotes the value in the audit's sorted form."""
+    checker = checker_module(tmp_path)
+    probe = {"function": "f", "args": []}
+    check = {"type": "call", "probe": probe, "equals": {}}
+    probes = {probe_key(probe): {"ok": True, "value": {"title": "c", "priority": 2}}}
+    mine = checker.evaluate(check, checker.Outcome(probes=probes))
+    audit = evaluate(check, Outcome(probes=probes))
+    assert mine.detail == audit.detail == "f returned {'priority': 2, 'title': 'c'}"
 
 
 def test_checker_rejects_a_linked_output_like_the_audit(tmp_path: Path) -> None:
