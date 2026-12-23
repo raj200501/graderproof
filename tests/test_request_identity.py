@@ -29,7 +29,7 @@ from graderproof.core import Task, Variant, VariantKind
 from graderproof.models import ModelClient, chunks
 from graderproof.rootcause import CodingItem, ModelCoder
 from graderproof.spec import Outcome, Requirement
-from graderproof.validate import ModelReviewer, RequirementExtractor, _clip
+from graderproof.validate import ModelReviewer, RequirementExtractor, clip
 from graderproof.variants.model import ModelProposer
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -212,7 +212,7 @@ def test_e0_inputs_are_within_the_old_limits(e0: E0Inputs) -> None:
         assert all(len(t) <= 4000 for t in files)
 
 
-#: The marker :func:`graderproof.validate._clip` appends to a string it cuts.
+#: The marker :func:`graderproof.validate.clip` appends to a string it cuts.
 CUT = re.compile(r"\n\[\.\.\. \d+ more chars\]$")
 
 #: The tracked model stores: E0, E4 on toybench, and the offline demo.
@@ -243,7 +243,7 @@ def test_banked_items_carry_no_cut_and_review_items_rebuild(store: str) -> None:
     with no marker, as before). Review items are rebuilt from their own fields because
     E4's fresh variants are not tracked; that is the check of E4's review requests.
     """
-    assert CUT.search(_clip("ab", 1))  # the scan looks for the marker _clip writes
+    assert CUT.search(clip("ab", 1))  # the scan looks for the marker clip writes
     reviewer = ModelReviewer(RecordingClient())
     n_items = n_review = 0
     for f in sorted((PUBLIC_STORES[store] / "requests").glob("*.json")):

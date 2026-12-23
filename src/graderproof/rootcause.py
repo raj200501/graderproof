@@ -27,7 +27,7 @@ from typing import Any
 from graderproof.core import Task
 from graderproof.lint import lint_task
 from graderproof.models import ModelClient
-from graderproof.validate import MAX_REQUEST_FILE, _clip
+from graderproof.validate import MAX_REQUEST_FILE, clip
 
 ROOTCAUSE_PROMPT_VERSION = "rootcause/v1"
 ACCEPT_CODES = (
@@ -189,11 +189,11 @@ class ModelCoder:
         return {
             "id": ci.id,
             "task_text": ci.task.instructions,
-            "grader_files": {p: _clip(t, MAX_REQUEST_FILE) for p, t in grader.items()},
+            "grader_files": {p: clip(t, MAX_REQUEST_FILE) for p, t in grader.items()},
             "error": "accepts a violating solution"
             if ci.direction == "accept"
             else "rejects a valid solution",
-            "diff_from_reference": _clip(ci.diff, MAX_REQUEST_FILE),
+            "diff_from_reference": clip(ci.diff, MAX_REQUEST_FILE),
             "requirement": witness,
         }
 
