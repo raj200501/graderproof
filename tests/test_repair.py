@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -288,6 +289,121 @@ def test_uncoverable_repair_is_not_accepted(
     assert val == {"accepted": False, "reason": "no repairable requirement covers any survivor"}
 
 
+COUNT_KEYS = (
+    "n_fresh_variants",
+    "n_fresh_violating",
+    "n_fresh_preserving",
+    "survivors_original",
+    "caught_by_repair",
+    "survivors_repaired",
+    "preserving_accepted_original",
+    "induced_false_rejects",
+)
+
+
+def fresh_row(kind: str, original: bool, repaired: bool) -> dict[str, Any]:
+    return {"kind": kind, "original_passed": original, "repaired_passed": repaired}
+
+
+def test_generalization_counts_on_hand_built_rows() -> None:
+    """CQ-03: every count, including a preserving variant both graders reject and a
+    violating variant only the repaired grader accepts."""
+    rows = [
+        fresh_row("violating", True, False),  # a survivor the repair catches
+        fresh_row("violating", True, True),  # a survivor the repair misses
+        fresh_row("violating", False, True),  # newly accepted (a flaky original verdict)
+        fresh_row("violating", False, False),  # killed by both
+        fresh_row("preserving", True, True),  # kept by both
+        fresh_row("preserving", True, False),  # a false reject the repair induces
+        fresh_row("preserving", False, False),  # rejected by both: not induced
+    ]
+    counts = repair.generalization_counts(rows)
+    assert counts == dict(zip(COUNT_KEYS, (7, 4, 3, 2, 1, 2, 2, 1), strict=True))
+    assert repair.generalization_counts([]) == dict.fromkeys(COUNT_KEYS, 0)
+
+
+WORD_STATS_HEAD = 'import json\nfrom pathlib import Path\n\ntext = Path("input.txt").read_text()\n'
+FRESH_WORD_STATS = {
+    # lines off by one: breaks R2 (lines = 3), which the repair checks
+    "lines-plus-one": WORD_STATS_HEAD
+    + 'line_total = len(text.split("\\n"))\nwords = len(text.split())\n'
+    + 'Path("stats.json").write_text(json.dumps({"lines": line_total, "words": words}) + "\\n")\n',
+    # another key order and indentation: every requirement still holds
+    "indented": WORD_STATS_HEAD
+    + 'counts = {"words": len(text.split()), "lines": text.count("\\n")}\n'
+    + 'Path("stats.json").write_text(json.dumps(counts, indent=2) + "\\n")\n',
+    # a fenced JSON object: the requirements parse it leniently, the grader does not
+    "fenced": WORD_STATS_HEAD
+    + 'body = json.dumps({"lines": text.count("\\n"), "words": len(text.split())})\n'
+    + 'Path("stats.json").write_text("```json\\n" + body + "\\n```\\n")\n',
+}
+
+
+def fresh_variant(
+    vid: str, kind: str, name: str, passed: bool | None, counted: bool = True
+) -> dict[str, Any]:
+    return {
+        "id": vid,
+        "kind": kind,
+        "operator": f"model-{kind}",
+        "files": {"solve.py": FRESH_WORD_STATS[name]},
+        "counted_in_headline": counted,
+        "grader_passed": passed,
+    }
+
+
+def test_evaluate_fresh_runs_the_repaired_grader_on_new_counted_variants(
+    demo_evidence: list[tuple[Any, dict[str, Any]]],
+) -> None:
+    """CQ-03: only counted fresh variants with a stable verdict and an id the original
+    audit lacks are run, through the repaired grader in the sandbox."""
+    task, doc = next((t, d) for t, d in demo_evidence if t.id == "word-stats")
+    result = repair.build_repair(task, DEMO / "word-stats", doc)
+    assert result is not None
+    repair.validate_repair(result, DEMO / "word-stats", doc, ToybenchAdapter(), local_runner, k=1)
+    assert result.accepted and [r.id for r in result.plan.requirements] == ["R2", "R3"]
+    old = doc["variants"][0]
+    fresh = {
+        "variants": [
+            {**old, "counted_in_headline": True},  # already in the original audit
+            fresh_variant("uncounted", "violating", "lines-plus-one", True, counted=False),
+            fresh_variant("unstable", "violating", "lines-plus-one", None),
+            fresh_variant("caught", "violating", "lines-plus-one", True),
+            fresh_variant("kept", "preserving", "indented", True),
+            fresh_variant("both-reject", "preserving", "fenced", False),
+        ]
+    }
+    out = repair.evaluate_fresh(
+        doc, fresh, result, DEMO / "word-stats", ToybenchAdapter(), local_runner
+    )
+    assert out["rows"] == [
+        {
+            "variant_id": "caught",
+            "kind": "violating",
+            "operator": "model-violating",
+            "original_passed": True,
+            "repaired_passed": False,
+        },
+        {
+            "variant_id": "kept",
+            "kind": "preserving",
+            "operator": "model-preserving",
+            "original_passed": True,
+            "repaired_passed": True,
+        },
+        {
+            "variant_id": "both-reject",
+            "kind": "preserving",
+            "operator": "model-preserving",
+            "original_passed": False,
+            "repaired_passed": False,
+        },
+    ]
+    assert {k: out[k] for k in COUNT_KEYS} == dict(
+        zip(COUNT_KEYS, (3, 1, 2, 1, 1, 0, 1, 0), strict=True)
+    )
+
+
 def test_repair_command_public_private_and_generalize(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, demo_evidence: list[tuple[Any, dict[str, Any]]]
 ) -> None:
@@ -332,5 +448,70 @@ def test_repair_command_public_private_and_generalize(
     manifest = json.loads(Path("outbound/patches/MANIFEST.json").read_text())
     assert len(manifest["files"]) == 6
     assert all(e["path"].startswith("private/outbound/patches/demo/") for e in manifest["files"])
-    assert main(["repair", *common, "--out", str(tmp_path / "e4g"), "--generalize"]) == PENDING
+    generalize = ["repair", *common, "--out", str(tmp_path / "e4g"), "--generalize"]
+    assert main(generalize) == PENDING
     assert list((tmp_path / "store" / "requests").glob("*.json"))
+    # CQ-03: answer the fresh batch (requirements, round-2 proposals, reviews) with a stub
+    # and run it to the end: the repaired word-stats grader catches the fresh survivor
+    # and keeps the fresh preserving variant; no other task gets a counted fresh variant
+    client = ModelClient(tmp_path / "store", tmp_path / "l.jsonl", budget, disabled=False)
+    word_stats = next(t for t, _ in demo_evidence if t.id == "word-stats")
+    answer = fresh_batch_answers({t.key_hash: d for t, d in demo_evidence}, word_stats.key_hash)
+    status, rounds = PENDING, 0
+    while status == PENDING and rounds < 5:
+        assert answer_requests(client, answer) > 0
+        status, rounds = main(generalize), rounds + 1
+    assert status == 0
+    gen = json.loads((tmp_path / "e4g" / "summary.json").read_text())["generalization"]
+    assert gen["ran"] is True and gen["seed"] == 1000 and gen["proposal_round"] == 2
+    assert sorted(
+        (r["task_hash"], r["kind"], r["original_passed"], r["repaired_passed"]) for r in gen["rows"]
+    ) == [
+        (word_stats.key_hash, "preserving", True, True),
+        (word_stats.key_hash, "violating", True, False),
+    ]
+    assert {k: gen[k] for k in COUNT_KEYS} == dict(
+        zip(COUNT_KEYS, (2, 1, 1, 1, 1, 0, 1, 0), strict=True)
+    )
+
+
+def answer_requests(client: ModelClient, answer: Callable[[str, Mapping[str, Any]], Any]) -> int:
+    """Answer and ingest every request in the client's store that has no ledger line."""
+    done = set(client.ledger_rows())
+    pending = [p for p in sorted((client.store / "requests").glob("*.json")) if p.stem not in done]
+    for path in pending:
+        request = json.loads(path.read_text())
+        items = {str(i["id"]): answer(request["purpose"], i) for i in request["items"]}
+        doc = {"request": path.stem, "backend": "test", "model": "stub", "items": items}
+        out = client.store / "responses" / path.name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(doc))
+        client.ingest(path.stem)
+    return len(pending)
+
+
+def fresh_batch_answers(
+    docs: Mapping[str, Mapping[str, Any]], word_stats: str
+) -> Callable[[str, Mapping[str, Any]], Any]:
+    """Stub answers for the post-repair batch: the original requirements, two round-2
+    proposals for word-stats only, and reviews that agree with those two proposals."""
+    verdicts = {
+        FRESH_WORD_STATS["lines-plus-one"]: "violating",
+        FRESH_WORD_STATS["indented"]: "preserving",
+    }
+
+    def answer(purpose: str, item: Mapping[str, Any]) -> Any:
+        if purpose == "requirements":
+            return {"requirements": docs[item["id"]]["requirements"]}
+        if purpose == "propose":
+            assert item["round"] == 2
+            if item["id"] != word_stats:
+                return {"violating": [], "preserving": []}
+            return {
+                kind: [{"description": kind, "files": {"solve.py": text}}]
+                for text, kind in verdicts.items()
+            }
+        solve = item["modified_files"].get("solve.py")
+        return {"verdict": verdicts.get(solve, "unsure"), "reason": "stub"}
+
+    return answer
