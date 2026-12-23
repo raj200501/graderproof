@@ -303,7 +303,7 @@ Make targets that run tools use `uv run --frozen python` instead of the system `
 
 ## D51 (2026-12-23) The hype-word ban is enforced
 
-`tools/style_check.py`, run by `make lint`, enforces non-negotiable 12's ban on hype words as well as em dashes, over the same tracked files. Banned: revolutionary, groundbreaking, state of the art, cutting-edge, game-changing, unprecedented, world-class, and best-in-class, plus the close spellings ground-breaking and game-changer (an interpretation beyond the brief's examples). Matching ignores case and treats spaces and hyphens alike; a phrase directly inside quotes is a mention and passes. docs/BUILD_BRIEF.md and CLAUDE.md, which state the rule, are exempt (PR-15).
+`tools/style_check.py`, run by `make lint`, enforces non-negotiable 12's ban on hype words as well as em dashes, over the same tracked files. Banned: "revolutionary", "groundbreaking", "state of the art", "cutting-edge", "game-changing", "unprecedented", "world-class", and "best-in-class", plus the close spellings "ground-breaking" and "game-changer" (an interpretation beyond the brief's examples). Matching ignores case and treats spaces and hyphens alike; a phrase directly inside quotes is a mention and passes. docs/BUILD_BRIEF.md and CLAUDE.md, which state the rule, are exempt (PR-15).
 
 ## D52 (2026-12-23) Offline replay of the frozen E0 audit
 
