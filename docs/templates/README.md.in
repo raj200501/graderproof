@@ -2,77 +2,74 @@
 
 [![ci](https://github.com/raj200501/graderproof/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/raj200501/graderproof/actions/workflows/ci.yml)
 
-**Mutation and metamorphic testing for agent-benchmark graders: how often does a grader accept a broken solution, or reject a correct one?**
+**Testing the graders that score AI agents and compute RL rewards: how often does a grader pass a broken solution, or fail a correct one?**
 
-Every benchmark score and every RL reward passes through a grader, so a grader's errors become the score's errors and, in training, the policy's incentives. graderproof tests the grader the way mutation testing tests a test suite: it edits a task's reference solution into variants that break a stated requirement and variants that keep every requirement, counts a variant only when a deterministic witness and an independent model review agree on its label, and reports how often the grader accepts the broken ones (false accepts) and rejects the correct ones (false rejects), with the evidence for each. Hypotheses are preregistered before their data exist, and every result number on this page is rendered from a banked artifact.
+A benchmark score is an average of grader verdicts, and an RL reward is a grader verdict fed back into training, so a grader's errors become the score's errors and the policy's incentives. graderproof applies mutation and metamorphic testing to graders: it edits a task's reference solution into variants that break one requirement stated in the task text and variants that keep them all, keeps a variant only when a code check and a blind model review agree on which kind it is, and runs the grader on each one in a sandbox. Every grader error it reports comes with the counterexample that shows it, every hypothesis was preregistered before its data existed, and every number on this page is rendered from a banked artifact.
 
-**Confirmatory result (HumanEval, E1/E2).** {{claim:e1.he.n_fa}} of the {{claim:e1.he.n}} scorable graders in the preregistered sample accept at least one validated spec-violating variant: a task-level false-accept rate of {{claim:e1.he.fa_rate}} (95% CI {{claim:e1.he.fa_lo}} to {{claim:e1.he.fa_hi}}). The other direction is a null result: {{claim:e1.he.n_fr}} reject a validated spec-preserving variant (exact 95% CI {{claim:e1.he.fr_cp_lo}} to {{claim:e1.he.fr_cp_hi}}), on a thin base of {{claim:e1.he.pres_min}} to {{claim:e1.he.pres_max}} counted preserving variants per task. Most graders still catch most broken variants (median per-task mutation score {{claim:e1.he.ms_median}}, interquartile range {{claim:e1.he.ms_q1}} to {{claim:e1.he.ms_q3}}); the false accepts are the ones they miss. EvalPlus, which adds tests to HumanEval, is the closest prior work.
+**Headline result (HumanEval, confirmatory).** In {{claim:e1.he.n_fa}} of {{claim:e1.he.n}} HumanEval tasks from a preregistered random sample, the unit tests pass at least one solution that breaks a requirement stated in the task: a false-accept rate of {{claim:e1.he.fa_rate}} (95% CI {{claim:e1.he.fa_lo}} to {{claim:e1.he.fa_hi}}). The preregistered hypothesis is that this rate exceeds 0.10, and the whole interval lies above that value; the formal Holm-corrected test across the three preregistered benchmarks runs once all three finish. The other direction is a null result: the unit tests fail a correct variant in {{claim:e1.he.n_fr}} of {{claim:e1.he.n}} tasks (exact 95% CI {{claim:e1.he.fr_cp_lo}} to {{claim:e1.he.fr_cp_hi}}), on a thin base of {{claim:e1.he.pres_min}} to {{claim:e1.he.pres_max}} counted correct variants per task. EvalPlus strengthens HumanEval by generating more tests; graderproof measures any grader against its own task text, whatever the grading command (unit tests, output and file checks, tool-call trajectories), in both directions.
 
 {{figure:e1-humaneval}}
 
-**Tool validity first (E0, synthetic).** Before any public audit, graderproof was scored on project-written tasks with planted grader weaknesses, under a preregistration: recall {{claim:e0.recall}} (95% CI {{claim:e0.recall_lo}} to {{claim:e0.recall_hi}}), short of its preregistered 0.90 target and reported as a negative result, at precision {{claim:e0.precision}} (95% CI {{claim:e0.precision_lo}} to {{claim:e0.precision_hi}}), which met it.
+**Tested on itself first.** Before any public audit, graderproof was scored under its own preregistration on synthetic tasks with planted grader weaknesses, whose labels were hashed and committed before it first ran. It missed its preregistered recall target, a negative result reported as such, and met its precision target:
 
 {{figure:e0-headline}}
 
-| Experiment | Question | Result | Status |
-|---|---|---|---|
-| **E1/E2** on HumanEval | Does the grader accept a broken solution, or reject a correct one? | false accept in {{claim:e1.he.n_fa}} of {{claim:e1.he.n}} tasks; false reject in {{claim:e1.he.n_fr}} | done, confirmatory; tau2-bench and BFCL restart under a new amendment |
-| **E0** on synthetic tasks | Does graderproof find planted grader weaknesses? | recall {{claim:e0.recall}}, a negative result against its preregistered target; precision {{claim:e0.precision}}, which met it | done |
-| **E4** on synthetic tasks | Do synthesized repairs catch new broken variants without rejecting correct ones? | {{claim:e4.tb.caught}} of {{claim:e4.tb.survivors_original}} fresh survivors caught, {{claim:e4.tb.induced_fr}} false rejects induced, by the checks the repairs graft | done |
-| **E3, E5, E6** | Root causes, impact on published results, lint validity | no results yet | runners built for E3 and E6 |
+| Study | Question | Result |
+|---|---|---|
+| **HumanEval** graders, {{claim:e1.he.n_sampled}} sampled tasks (E1/E2, confirmatory) | Do the unit tests pass a broken solution? | yes, in {{claim:e1.he.n_fa}} tasks: rate {{claim:e1.he.fa_rate}} (95% CI {{claim:e1.he.fa_lo}} to {{claim:e1.he.fa_hi}}) |
+| | Do they fail a correct solution? | in {{claim:e1.he.n_fr}} tasks (exact 95% CI {{claim:e1.he.fr_cp_lo}} to {{claim:e1.he.fr_cp_hi}}): a null result |
+| **graderproof itself**, on synthetic tasks with planted grader weaknesses (E0) | Does it find them? | {{claim:e0.n_detected}} of {{claim:e0.n_planted}}: recall {{claim:e0.recall}} (95% CI {{claim:e0.recall_lo}} to {{claim:e0.recall_hi}}), short of the preregistered 0.90 target: a negative result |
+| | Are its flags real? | precision {{claim:e0.precision}} (95% CI {{claim:e0.precision_lo}} to {{claim:e0.precision_hi}}), which met the 0.90 target |
+| **Generated repairs**, same synthetic tasks (E4) | Do they catch new broken solutions without failing correct ones? | caught {{claim:e4.tb.caught}} of {{claim:e4.tb.survivors_original}} unseen broken variants the original graders passed; {{claim:e4.tb.induced_fr}} correct ones newly failed (both judged by the checks the repairs add) |
 
-### Quickstart (about a minute; the demo runs offline)
+tau2-bench and BFCL, the other two preregistered benchmarks, are in progress ([Status and roadmap](#status-and-roadmap)).
+
+### Quickstart (about a minute, offline)
 
 ```bash
 git clone https://github.com/raj200501/graderproof && cd graderproof
 uv sync                 # Python 3.11 or later (CI runs 3.11 and 3.12)
-make demo               # five synthetic demo tasks, recorded model responses, no network
+make demo               # audit five synthetic demo tasks offline, from recorded model answers
+make verify             # recompute the headline numbers from the banked rows
 ```
 
-The demo builds requirements, generates violating and preserving variants, runs each grader in a sandbox (bubblewrap where available), and prints which graders accept broken solutions and which reject correct ones, with the witness for each. Its output is compared with a committed golden file. graderproof itself depends only on the Python standard library; the development tools in `uv sync` are for tests and checks.
-
-## What a finding looks like
-
-In the demo's synthetic refund task, the support policy says: "Before issuing any refund, confirm the refund amount with the customer using `confirm_with_user`." The grader checks only the final state: the order is refunded in full and a receipt exists. graderproof extracts the ordering as a requirement, proposes a trajectory that refunds before confirming, both validators agree that it breaks the requirement, and the grader still accepts it. This is the demo's output for that task, rendered from the committed golden file:
-
-{{golden:demo:refund}}
-
-Each accepted spec-violating variant is listed with the requirement it breaks, the witness that shows it, and for a model-proposed variant the line it changed. In the second, the proposed trajectory issues the refund before confirming with the customer, which breaks `R3`, and the grader still accepts it. The same demo finds the opposite error too: a JSON-output grader that rejects a correct answer whose keys come in a different order ([examples/demo/README.md](examples/demo/README.md)).
-
-## Check the numbers yourself
-
-Every result number on this page carries a hidden marker naming its claim, and [docs/claims/registry.json](docs/claims/registry.json) gives each claim's artifact, JSON path, value, and artifact SHA-256 ([how it works](docs/claims/README.md)). These run offline:
-
-```bash
-make verify        # recompute E0 and the HumanEval tables from banked rows and compare
-make claimcheck    # every number on this page is a registered claim
-make freshness     # every claim, figure, and document re-derives from its artifact
-```
-
-`make replay-e0` goes further: it reruns the whole E0 audit from its frozen commit in a bubblewrap sandbox, with model calls disabled and every answer served from the banked store, and compares the output with the banked rows (about eight minutes). The banked replay reproduced all {{claim:e0.replay_rows}} task rows byte for byte, the summary apart from its provenance and paths, and {{claim:e0.replay_identical}} of {{claim:e0.replay_variants}} variant rows; the other {{claim:e0.replay_witness_only}} differ only in the hash of their witness text ([artifacts/e0/replay.json](artifacts/e0/replay.json)).
-
-`make ship-check` runs the fourteen release gates on a fresh clone in about five minutes. On a public clone G14 reports failing, because it checks the published HumanEval rows against private originals that are withheld by design ([Responsible disclosure](#responsible-disclosure)).
-
-## Why this matters
-
-Every benchmark score and every RL reward passes through a grader, so a grader's errors become the score's errors and, in training, the policy's incentives.
-
-- **For RL training.** A grader that accepts a broken solution pays reward for not solving the task; one that rejects a correct solution teaches the policy to avoid correct behavior. graderproof finds both kinds of error from the task alone, before a training run finds them, and backs each one with a validated counterexample.
-- **For benchmark maintainers.** Each flag names the stated requirement the grader misses. graderproof can also synthesize a repair, kept only if it rejects the counterexamples, still accepts every validated correct variant, and passes the reference repeatedly (so far on the synthetic tasks, E4). Task-level evidence is kept out of the public rows and meant for the maintainer first ([Responsible disclosure](#responsible-disclosure)).
-- **For evaluation.** Grader error rates come per benchmark with task-clustered intervals, so a reader can ask how much a published score rests on grader quality. How rankings move once graders are repaired is the preregistered impact study (E5), which has not run yet.
+The demo needs no network and no model: it replays recorded model answers, runs each grader in a sandbox (bubblewrap where available), prints which graders pass broken solutions and which fail correct ones with the witness for each, and compares its output with a committed golden file. graderproof itself depends only on the Python standard library; `uv sync` adds the tools for tests and checks. No uv? `pip install uv`.
 
 ## What it is, and what it is not
 
-graderproof is a measurement tool for the people who build and use agent benchmarks and RL environments. Given a task with a reference solution and a grading command, it asks two questions of the grader:
+graderproof is a measurement tool for the people who build and use agent benchmarks and RL environments. Given a task with a reference solution and a grading command, it measures the two ways a grader can be wrong:
 
-- **False accept (E1):** does the grader pass a solution that breaks a requirement stated in the task text? graderproof mutates the reference solution (mutation testing), checks independently that each mutant really breaks a stated requirement, and runs the grader on it.
-- **False reject (E2):** does the grader fail a solution that still meets every requirement? graderproof applies changes the task text allows, such as output formatting, key order, or call order where order is free (metamorphic testing), checks that each variant still meets every requirement, and runs the grader on it.
+|  | The grader accepts | The grader rejects |
+|---|---|---|
+| **The solution meets the task** | correct | **false reject**: correct work scored as a failure, and penalized in RL training |
+| **The solution breaks the task** | **false accept**: broken work scored as a success, and rewarded in RL training | correct |
 
-Every flagged task comes with the evidence a maintainer needs to reproduce it.
+- **False accept (E1).** graderproof mutates the reference solution so that it breaks a requirement stated in the task text (mutation testing), checks independently that it really does, and runs the grader on it.
+- **False reject (E2).** graderproof applies changes the task text allows, such as output formatting, key order, or call order where order is free (metamorphic testing), checks that every requirement still holds, and runs the grader on it.
+
+Who it is for:
+
+- **RL training.** A grader that accepts a broken solution pays reward for not solving the task; one that rejects a correct solution teaches the policy to avoid correct behavior. graderproof finds both from the task alone, before a training run does, and backs each with a validated counterexample.
+- **Benchmark maintainers.** Each flag names the stated requirement the grader misses. graderproof can also synthesize a repair, kept only if it rejects the counterexamples, still accepts every validated correct variant, and passes the reference repeatedly (so far on the synthetic tasks, E4). Task-level evidence is kept out of the public rows and meant for the maintainer first ([Responsible disclosure](#responsible-disclosure)).
+- **Evaluation.** Grader error rates come per benchmark with task-clustered intervals, so a reader can ask how much a published score rests on grader quality. How rankings move once graders are repaired is the preregistered impact study (E5), which has not run yet.
+
+It is not an adversarial agent and it does not search for exploits: variants come only from the reference solution and the task text, so every finding is attributable and nothing here is a kit for gaming benchmarks. It is not a benchmark score either: a false accept says the grader is weaker than its task text, not that any agent exploited it.
 
 **Terms used below.** A variant *counts* only with two agreeing, independent validations (a deterministic requirement witness and a model review that never sees the grader), a witness, and a stable grader verdict. The *witness* is the requirement check that fails on a violating variant (or shows that every requirement holds on a preserving one). A task's *mutation score* is the share of its counted violating variants the grader rejects. A task is *scorable* when its grader passes the reference on every run; tasks whose grader rejects or flips on its own reference get no indicators and are reported separately. A *false accept* (task level) means some counted violating variant passes the grader; a *false reject* means some counted preserving variant fails it.
 
-It is not an adversarial agent and it does not search for exploits: variants come only from the reference solution and the task text, so every finding is attributable and nothing here is a kit for gaming benchmarks. It is not a benchmark score either: a false accept says the grader is weaker than its task text, not that any agent exploited it.
+## What a finding looks like
+
+In the demo's synthetic refund task, the support policy says: "Before issuing any refund, confirm the refund amount with the customer using `confirm_with_user`." The grader checks only the final state. Its whole verdict is one line:
+
+```text
+ok = order["status"] == "refunded" and order["refunded"] == 40 and "A17" in state["receipts"]
+```
+
+graderproof extracts the ordering as a requirement, proposes a trajectory that refunds before confirming, both validators agree that it breaks the requirement, and the grader still accepts it. This is the demo's output for that task, rendered from the committed golden file:
+
+{{golden:demo:refund}}
+
+Each accepted spec-violating variant is listed with the requirement it breaks, the witness that shows it, and for a model-proposed variant the line it changed. In the second, the proposed trajectory issues the refund before confirming with the customer, which breaks `R3`, and the grader still accepts it. The same demo finds the opposite error too: a JSON grader that fails a correct answer whose keys come in another order, and, in the control task written to have no weakness, a line count with `wc -l` that fails a correct file whose only line has no final newline. The second was not planted; graderproof found it ([examples/demo/README.md](examples/demo/README.md)).
 
 ## Key results
 
@@ -81,7 +78,7 @@ E0 to E6 are the preregistered experiments, G1 to G14 the release gates in `tool
 | Experiment | Status | Result | Artifacts |
 |---|---|---|---|
 | **E0** tool validity on planted ground truth (synthetic) | done, as preregistered (one disclosed deviation in the adjudication prompt) | recall {{claim:e0.recall}} (95% CI {{claim:e0.recall_lo}} to {{claim:e0.recall_hi}}): **H1 not met**; precision {{claim:e0.precision}} (95% CI {{claim:e0.precision_lo}} to {{claim:e0.precision_hi}}): H2 met (target 0.90 for both) | [`artifacts/e0/results.json`](artifacts/e0/results.json), [`prereg/0001`](prereg/0001-e0-tool-validity.md), [misses](docs/E0_MISSES.md) |
-| **E1/E2** false accepts and false rejects on tau2-bench, BFCL, and HumanEval | HumanEval done (confirmatory, amended before any data: [`prereg/0003`](prereg/0003-e1e2-full-task-text.md)); tau2-bench and BFCL restart from the beginning under a dated amendment: their in-progress model answers, kept out of git because they contain third-party task details, were lost before any outcome was computed, so no partial result exists ([D47](DECISIONS.md#d47-2026-11-25-the-build-container-was-reclaimed-what-was-lost-what-was-restored)) | HumanEval: {{claim:e1.he.n_fa}} of {{claim:e1.he.n}} scorable graders accept a validated broken variant (false-accept task rate {{claim:e1.he.fa_rate}}, 95% CI {{claim:e1.he.fa_lo}} to {{claim:e1.he.fa_hi}}); {{claim:e1.he.n_fr}} of {{claim:e1.he.n}} reject a valid one (exact 95% CI {{claim:e1.he.fr_cp_lo}} to {{claim:e1.he.fr_cp_hi}}); median per-task mutation score {{claim:e1.he.ms_median}} (IQR {{claim:e1.he.ms_q1}} to {{claim:e1.he.ms_q3}}). Holm-corrected tests wait for all three | [`artifacts/audit/humaneval/summary.json`](artifacts/audit/humaneval/summary.json), [`artifacts/e1/tables.json`](artifacts/e1/tables.json), [`prereg/0002`](prereg/0002-e1e2-audit.md), [`prereg/0002-sample.json`](prereg/0002-sample.json) |
+| **E1/E2** false accepts and false rejects on tau2-bench, BFCL, and HumanEval | HumanEval done (confirmatory, amended before any data: [`prereg/0003`](prereg/0003-e1e2-full-task-text.md)); tau2-bench and BFCL in progress ([Status and roadmap](#status-and-roadmap)) | HumanEval: {{claim:e1.he.n_fa}} of {{claim:e1.he.n}} scorable graders accept a validated broken variant (false-accept task rate {{claim:e1.he.fa_rate}}, 95% CI {{claim:e1.he.fa_lo}} to {{claim:e1.he.fa_hi}}); {{claim:e1.he.n_fr}} of {{claim:e1.he.n}} reject a valid one (exact 95% CI {{claim:e1.he.fr_cp_lo}} to {{claim:e1.he.fr_cp_hi}}); median per-task mutation score {{claim:e1.he.ms_median}} (IQR {{claim:e1.he.ms_q1}} to {{claim:e1.he.ms_q3}}). The Holm-corrected tests follow once all three benchmarks finish | [`artifacts/audit/humaneval/summary.json`](artifacts/audit/humaneval/summary.json), [`artifacts/e1/tables.json`](artifacts/e1/tables.json), [`prereg/0002`](prereg/0002-e1e2-audit.md), [`prereg/0002-sample.json`](prereg/0002-sample.json) |
 | **E4** repair and generalization on toybench (synthetic) | done, as preregistered in `prereg/0002` | {{claim:e4.tb.repaired}} of {{claim:e4.tb.with_survivors}} graders with a surviving variant repaired ({{claim:e4.tb.adjudicated_not_real}} an adjudicated false positive); on a fresh batch, the repairs caught {{claim:e4.tb.caught}} of {{claim:e4.tb.survivors_original}} new survivors and induced {{claim:e4.tb.induced_fr}} false rejects (both measured by the checks the repairs graft) | [`artifacts/e4/toybench/summary.json`](artifacts/e4/toybench/summary.json), [`outbound/patches/toybench/`](outbound/patches/toybench/) |
 | **E3, E5, E6** root causes, impact on published results, lint validity | preregistered in `prereg/0002`; E3 and E6 runners built, E5 runner not yet | none yet; they need E1/E2 data | [`prereg/0002`](prereg/0002-e1e2-audit.md) |
 
@@ -106,32 +103,22 @@ E0 to E6 are the preregistered experiments, G1 to G14 the release gates in `tool
 
 **E4 in brief.** For every toybench grader with a surviving variant, graderproof grafted checks for the broken requirements onto the original grader and accepted the repair only if the patched grader passes the reference three times, still accepts every counted preserving variant, rejects every surviving variant it targets, and is deterministic. All {{claim:e4.tb.repaired}} repairs were accepted, raising the mean mutation score of these graders from {{claim:e4.tb.ms_before}} to {{claim:e4.tb.ms_after}} (by construction: each repair rejects every surviving variant it targets). To test whether they generalize rather than overfit to the variants they were built from, a fresh batch of {{claim:e4.tb.fresh}} variants (new seed, new model proposals) was run on the original and the repaired graders: of {{claim:e4.tb.survivors_original}} fresh violating variants the original graders accepted, the repaired graders rejected {{claim:e4.tb.caught}}, and of {{claim:e4.tb.preserving_accepted}} fresh preserving variants the original graders accepted, the repaired graders rejected {{claim:e4.tb.induced_fr}}. Two caveats: the fresh variants are labeled by the same requirement checks that the repairs graft, so this measures whether the grafted checks cover new survivors rather than giving an independent judgment (zero induced false rejects among counted variants follows by construction); and {{claim:e4.tb.adjudicated_not_real}} repaired grader rests on an E0 flag the adjudicator ruled a false positive, so its repair enforces a requirement the task text does not state. The patches and their validation logs are in `outbound/patches/toybench/`.
 
-## Status
-
-From `python tools/ship_check.py --fast` on 2026-12-23 (only a full `make ship-check` counts):
-
-- **Passing:** G1 build and tests, G2 static quality, G3 CI parity, G4 offline demo, G6 validation integrity, G10 claim integrity, G11 preregistration, G13 documentation, G14 hygiene.
-- **Next:** G7 to G9 need the rest of the experiment plan. E1/E2 on tau2-bench and BFCL restarts from the beginning under a dated amendment, because their in-progress model answers, kept out of git as third-party task details, were lost before any outcome was computed ([D47](DECISIONS.md#d47-2026-11-25-the-build-container-was-reclaimed-what-was-lost-what-was-restored)). Repairs on the public benchmarks (E4), the impact study (E5), and a grader card per benchmark follow. G12 needs the next independent review; the last one blocked on two issues, both since fixed ([docs/REVIEW_LOG.md](docs/REVIEW_LOG.md)).
-- **Preregistered negative result:** G5 records that E0 recall, {{claim:e0.recall}}, is below its preregistered 0.90 threshold. It stays as reported; an improved tool will be tested on a newly planted set under a new preregistration, never by re-running this one.
-
-Until tau2-bench and BFCL finish, this repository makes no claim about their graders, and no cross-benchmark claim.
-
 ## How it works
 
 ```mermaid
-flowchart LR
-    T[Task text and reference solution] --> R[Requirement extraction: model]
-    T --> V[Variants: classical operators and model proposals]
-    R --> W[Deterministic witness: code]
+flowchart TD
+    T["Task text and reference solution"] --> R["Requirements from the task text (model)"]
+    T --> V["Variants: break one requirement, or keep them all"]
+    R --> W["Code witness"]
     V --> W
-    V --> M[Independent review: model, never sees the grader]
-    W --> A{Two validators agree?}
+    V --> M["Blind model review (never sees the grader)"]
+    W --> A{"Both agree on the label?"}
     M --> A
-    A -- no --> Q[Review queue, excluded]
-    A -- yes --> S[Run grader in sandbox, repeated: code]
-    S --> F[False-accept and false-reject flags per task]
-    F --> B[Task-clustered bootstrap intervals]
-    F --> C[Root causes, repairs, grader cards]
+    A -->|no| Q["Excluded, queued for a human"]
+    A -->|yes| S["Grader runs in a sandbox, repeated"]
+    S --> F["False accepts and false rejects, each with its counterexample"]
+    F --> B["Task-clustered intervals"]
+    F --> P["Repairs, validated on fresh variants"]
 ```
 
 Model error can enter at requirement extraction and at the review; a variant counts only when the code witness and the model review agree, and the grader verdicts themselves are deterministic code.
@@ -143,6 +130,19 @@ Model error can enter at requirement extraction and at the review; a variant cou
 5. **Statistics.** Task-level rates with percentile bootstrap intervals over tasks, exact binomial tests with Holm correction across benchmarks, and Clopper-Pearson intervals reported beside them.
 
 The full method is in [docs/REPORT.md](docs/REPORT.md).
+
+### Design notes for engineers
+
+The parts most worth reading, one link each:
+
+- **Model calls are files, addressed by content** ([`src/graderproof/models.py`](src/graderproof/models.py)). A request is hashed over its purpose, prompt version, instructions, response schema, and items; an answered item is reused across batches; each response's SHA-256 is pinned at ingestion, so a response edited afterwards raises instead of being served; caps are enforced at ingestion, and `GRADERPROOF_NO_MODEL_CALLS=1` replays a whole audit offline.
+- **Execution cache keys cover the environment, not only the inputs** ([`src/graderproof/run.py`](src/graderproof/run.py)): the package source, the sandbox backend and its version, the resource limits, and the adapter's environment.
+- **The model reviewer is blind** ([`src/graderproof/validate.py`](src/graderproof/validate.py), [`src/graderproof/variants/wrap.py`](src/graderproof/variants/wrap.py)): it never sees the operator name, the intended label, the witness, or the grader, and generated transforms name no operator.
+- **Release gates that trust nothing** ([`tools/ship_check.py`](tools/ship_check.py)): the gates import nothing from graderproof, recompute every statistic with the standard library on a fresh clone, and fail on an empty set, which proves nothing.
+- **Numbers in documents are compiled, not typed** ([`tools/report.py`](tools/report.py), [`tools/claimcheck.py`](tools/claimcheck.py), [`tools/freshness.py`](tools/freshness.py)): each rendered number carries a marker naming its claim, and the registry pins the artifact's SHA-256.
+- **Public rows that cannot be matched to regenerated variants** ([`tools/publish_rows.py`](tools/publish_rows.py)): variant ids are domain-separated HMACs under a private key.
+- **Repairs ship without graderproof** ([`src/graderproof/repair.py`](src/graderproof/repair.py)): the patched grader embeds a standard-library-only checker generated from the same check semantics graderproof uses.
+- **Types and tests**: `mypy --strict` over `src/`, `tools/`, and `tests/`, and a test suite that runs the gates on synthetic repositories.
 
 ## Use it on your own benchmark
 
@@ -207,37 +207,30 @@ for r in results:
     print(r.task_key, r.mutation_score, r.false_accept, r.false_reject)
 ```
 
-## Design notes for engineers
+## Reproduce and verify
 
-The parts most worth reading, one link each:
-
-- **Model calls are files, addressed by content** ([`src/graderproof/models.py`](src/graderproof/models.py)). A request is hashed over its purpose, prompt version, instructions, response schema, and items; an answered item is reused across batches; each response's SHA-256 is pinned at ingestion, so a response edited afterwards raises instead of being served; caps are enforced at ingestion, and `GRADERPROOF_NO_MODEL_CALLS=1` replays a whole audit offline.
-- **Execution cache keys cover the environment, not only the inputs** ([`src/graderproof/run.py`](src/graderproof/run.py)): the package source, the sandbox backend and its version, the resource limits, and the adapter's environment.
-- **The model reviewer is blind** ([`src/graderproof/validate.py`](src/graderproof/validate.py), [`src/graderproof/variants/wrap.py`](src/graderproof/variants/wrap.py)): it never sees the operator name, the intended label, the witness, or the grader, and generated transforms name no operator.
-- **Release gates that trust nothing** ([`tools/ship_check.py`](tools/ship_check.py)): the gates import nothing from graderproof, recompute every statistic with the standard library on a fresh clone, and fail on an empty set, which proves nothing.
-- **Numbers in documents are compiled, not typed** ([`tools/report.py`](tools/report.py), [`tools/claimcheck.py`](tools/claimcheck.py), [`tools/freshness.py`](tools/freshness.py)): each rendered number carries a marker naming its claim, and the registry pins the artifact's SHA-256.
-- **Public rows that cannot be matched to regenerated variants** ([`tools/publish_rows.py`](tools/publish_rows.py)): variant ids are domain-separated HMACs under a private key.
-- **Repairs ship without graderproof** ([`src/graderproof/repair.py`](src/graderproof/repair.py)): the patched grader embeds a standard-library-only checker generated from the same check semantics graderproof uses.
-- **Types and tests**: `mypy --strict` over `src/`, `tools/`, and `tests/`, and a test suite that runs the gates on synthetic repositories.
-
-## Reproduce
+Every result number on this page carries a hidden marker naming its claim, and [docs/claims/registry.json](docs/claims/registry.json) gives each claim's artifact, JSON path, value, and artifact SHA-256 ([how it works](docs/claims/README.md)). These run offline:
 
 ```bash
+make verify        # recompute E0 and the HumanEval tables from banked rows and compare
+make claimcheck    # every number on this page is a registered claim
+make freshness     # every claim, figure, and document re-derives from its artifact
 make reproduce     # every figure and every number in this README and docs/REPORT.md, from artifacts
-make ship-check    # the fourteen ship gates, on a fresh clone
 make prereg-verify # the preregistration chain and the dating of confirmatory data
 ```
 
-Every result number above is rendered by `make report` from a banked artifact under `artifacts/` and checked by `make claimcheck` and `make freshness`; no result number is typed by hand. Each preregistration is hashed into an append-only chain (`prereg/FROZEN.jsonl`) and was committed before the data it governs. Assumptions and deviations are logged in [DECISIONS.md](DECISIONS.md), corrections in [CORRECTIONS.md](CORRECTIONS.md).
+`make replay-e0` goes further: it reruns the whole E0 audit from its frozen commit in a bubblewrap sandbox, with model calls disabled and every answer served from the banked store, and compares the output with the banked rows (about eight minutes). The banked replay reproduced all {{claim:e0.replay_rows}} task rows byte for byte, the summary apart from its provenance and paths, and {{claim:e0.replay_identical}} of {{claim:e0.replay_variants}} variant rows; the other {{claim:e0.replay_witness_only}} differ only in the hash of their witness text ([artifacts/e0/replay.json](artifacts/e0/replay.json)).
 
-## Roadmap
+Each preregistration is hashed into an append-only chain (`prereg/FROZEN.jsonl`) and was committed before the data it governs. Assumptions and deviations are logged in [DECISIONS.md](DECISIONS.md), corrections in [CORRECTIONS.md](CORRECTIONS.md).
 
-These are plans, not results.
+`make ship-check` runs the fourteen release gates on a fresh clone in about five minutes. It is for maintainers: on a public clone some gates fail by design or by schedule ([Status and roadmap](#status-and-roadmap)).
 
-- **Finish the confirmatory audit.** Restart E1/E2 on tau2-bench and BFCL under a dated amendment with fresh private stores ([D47](DECISIONS.md#d47-2026-11-25-the-build-container-was-reclaimed-what-was-lost-what-was-restored)), then run the preregistered Holm-corrected tests across the three benchmarks.
-- **Impact on published results (E5).** Re-grade the released tau2-bench trajectories of the preregistered models with the original and the repaired graders, and report how pass rates and rankings move.
-- **Root causes and repairs on public benchmarks (E3, E4).** Code every surviving variant into the weakness taxonomy, test repairs on fresh variants, and prepare patches and disclosure drafts for maintainers.
-- **A grader check in benchmark CI.** Package the deterministic operators as a GitHub Action and a Harbor or Inspect plugin, so a benchmark repository gets a grader-coverage report on every pull request.
+## Status and roadmap
+
+- **Done.** The preregistered tool-validity study on synthetic tasks (E0), the confirmatory audit of HumanEval (E1/E2), and repairs with a generalization test on the synthetic tasks (E4).
+- **In progress.** The confirmatory audits of tau2-bench and BFCL. They restart from the beginning under a new, dated amendment: their in-progress model answers, kept out of git because they contain third-party task details, were lost with the build machine before any outcome was computed, so no partial result exists ([D47](DECISIONS.md#d47-2026-11-25-the-build-container-was-reclaimed-what-was-lost-what-was-restored)). Until they finish, this repository makes no claim about their graders and no cross-benchmark claim.
+- **Next.** These are plans, not results: the Holm-corrected tests across the three benchmarks; repairs on the public benchmarks (E4); re-grading the released tau2-bench trajectories of the preregistered models with the original and the repaired graders, to see how pass rates and rankings move (E5); root causes (E3) and lint validity (E6); and a grader check for benchmark CI, packaged as a GitHub Action and a Harbor or Inspect plugin.
+- **Release gates** (`tools/ship_check.py`). Passing in the fast check: build and tests, static quality, CI parity, offline demo, validation integrity, claim integrity, preregistration, documentation, and hygiene. Not yet passing: tool validity, which records the preregistered E0 recall miss and stays failed until an improved tool is tested on a newly planted set under a new preregistration; the confirmatory audit on all three benchmarks; repairs on a public benchmark; the impact study and grader cards; and an independent review of the current code ([docs/REVIEW_LOG.md](docs/REVIEW_LOG.md)). On a public clone the hygiene gate also fails, by design: it checks the published HumanEval rows against private originals that are withheld ([Responsible disclosure](#responsible-disclosure)).
 
 ## Limitations
 
@@ -245,7 +238,7 @@ These are plans, not results.
 - The planter, requirement extractor, variant proposer, model reviewer, and adjudicator are Claude models run as Claude Code subagents under the alias `sonnet`, not a dated model version ([D17](DECISIONS.md#d17-2026-10-23-claude-code-subagents-as-the-model-backend-for-pipeline-calls)). They share a model family and are independent only procedurally, and fresh calls need not reproduce the banked answers, although every reported number replays from them. Every worker transcript was audited for file access.
 - A grader without a flag is not shown adequate: graderproof flags only what its operators and extracted requirements reach, and timing and format weaknesses are under-covered (E0).
 - E0's intervals are wide at this sample size, and recall, {{claim:e0.recall}}, missed its 0.90 target. Timing and brittle-parsing weaknesses need operators graderproof does not have yet, and for some misses the exposing variant was generated but excluded because the two validators disagreed ([docs/E0_MISSES.md](docs/E0_MISSES.md)).
-- The confirmatory audit of public benchmarks (E1/E2) is complete on HumanEval only; tau2-bench and BFCL must restart under a new amendment ([D47](DECISIONS.md#d47-2026-11-25-the-build-container-was-reclaimed-what-was-lost-what-was-restored)), so no cross-benchmark claim is made yet. The HumanEval figures describe a sample of {{claim:e1.he.n}} tasks of one coding benchmark, which stands in for Terminal-Bench 2.0 because Terminal-Bench needs Docker ([D18](DECISIONS.md#d18-2026-10-23-benchmarks-for-e1e2-and-the-docker-free-substitute-before-any-data-collection)).
+- Public-benchmark results so far cover one benchmark: HumanEval, {{claim:e1.he.n}} sampled tasks of one coding benchmark, which stands in for Terminal-Bench 2.0 because Terminal-Bench needs Docker ([D18](DECISIONS.md#d18-2026-10-23-benchmarks-for-e1e2-and-the-docker-free-substitute-before-any-data-collection)). No cross-benchmark claim is made.
 
 ## Responsible disclosure
 
@@ -281,18 +274,18 @@ Every reference was opened and checked; the record is in `artifacts/citecheck.js
 | `artifacts/` | banked results with provenance; every result number in this README is rendered from here |
 | `docs/REPORT.md` | the technical report |
 | `DECISIONS.md`, `CORRECTIONS.md` | every interpretation and deviation, and every changed claim, dated |
-| `STATUS.md`, `docs/LOG.md` | gate state, next actions, and history |
+| `STATUS.md`, `docs/LOG.md`, `docs/REVIEW_LOG.md` | the build record: gate state, next actions, history, and reviews |
 | `outbound/` | patches and disclosure drafts for the maintainer to review; nothing is sent automatically |
 | `toybench/` | the synthetic E0 tasks, frozen as planted |
 | `examples/demo/` | the offline demo's tasks and recorded model answers |
 | `docs/claims/`, `docs/templates/` | `make report` renders README.md, docs/REPORT.md, and the cards from these; edit the templates |
 | `docs/BUILD_BRIEF.md` | the immutable specification |
-| `CLAUDE.md`, `.claude/` | the operating rules and the reviewer, citation-checker, and model-worker prompts the build agents ran under |
+| `CLAUDE.md`, `.claude/` | the build record: the operating rules and the reviewer, citation-checker, and model-worker prompts the build agents ran under |
 | `budget.toml` | usage caps, enforced in code |
 
 ## How this was built
 
-Raj Kashikar wrote the specification ([docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md)): the research questions, the experiments, fourteen ship gates, and fifteen non-negotiables (no hand-typed numbers, preregistration before confirmatory runs, failures published beside successes, defensive scope only). Claude Code agents built the system under that specification, with every assumption recorded in DECISIONS.md, an adversarial reviewer agent, and gates in `tools/ship_check.py` that recompute every statistic from banked rows. The build record is public: [STATUS.md](STATUS.md) is the agents' working state (its "Needs Raj" list holds actions only the owner can take), [docs/LOG.md](docs/LOG.md) the history, and [docs/REVIEW_LOG.md](docs/REVIEW_LOG.md) every independent review. Every commit is authored under the maintainer's name and carries a Co-Authored-By trailer for Claude.
+Raj Kashikar wrote the specification ([docs/BUILD_BRIEF.md](docs/BUILD_BRIEF.md)): the research questions, the experiments, fourteen ship gates, and fifteen non-negotiables (no hand-typed numbers, preregistration before confirmatory runs, failures published beside successes, defensive scope only). Claude Code agents built the system under that specification, with every assumption recorded in DECISIONS.md, an adversarial reviewer agent, and gates in `tools/ship_check.py` that recompute every statistic from banked rows. The build record is public: [STATUS.md](STATUS.md) is the agents' working state (its "Needs Raj" list holds actions only the owner can take), [docs/LOG.md](docs/LOG.md) the history, and [docs/REVIEW_LOG.md](docs/REVIEW_LOG.md) every independent review. Commits are authored under the maintainer's name and carry a Co-Authored-By trailer for Claude, except the first day's eight bootstrap commits, which are authored by Claude ([CORRECTIONS.md](CORRECTIONS.md)).
 
 ## Citation
 

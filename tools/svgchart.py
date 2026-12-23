@@ -3,16 +3,17 @@
 
 tools/report.py draws the figures under docs/figures/ with :func:`horizontal_bars`.
 
-Design: one series, so one neutral bar color and no legend (the title names what is
+Design: one series, so one bar color and no legend (the title names what is
 plotted); text in a neutral ink, never in the bar color; solid hairline gridlines; bars
 14px thick (at most 24px) that grow from zero (the axis always includes 0), with a 4px
 rounded data end and a square end at the baseline; the value printed at each bar's tip;
 each bar carries a ``<title>`` tooltip. The background is transparent. An image cannot know
-the page theme, so there is no ``prefers-color-scheme`` switch: every color is a mid-tone
-gray that reads on light and dark pages. Ink ``#797979`` has WCAG contrast 4.35 on both
-``#ffffff`` and ``#0d1117`` (the best one color can do on both); bars ``#8c8c8c`` reach at
-least 3.3 on both. The part of a whisker that lies over its bar is drawn in ``#f5f5f5``
-(contrast 3.1 with the bar) and the rest in the ink color.
+the page theme, so there is no ``prefers-color-scheme`` switch: every color reads on light
+and dark pages. Ink ``#797979`` is a mid-tone gray with WCAG contrast 4.35 on both
+``#ffffff`` and ``#0d1117`` (the best one color can do on both). Bars are one mid-lightness
+blue, ``#257de0`` (slot 1 of a validated categorical palette), with contrast 4.13 on
+``#ffffff`` and 4.59 on ``#0d1117``. The part of a whisker that lies over its bar is drawn
+in ``#f5f5f5`` (contrast 3.79 with the bar) and the rest in the ink color.
 
 Output depends only on the inputs: no timestamps or random ids (element ids derive from
 ``ident``), and every coordinate is rounded to two decimals.
@@ -27,7 +28,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 INK = "#797979"
-BAR = "#8c8c8c"
+BAR = "#257de0"
 KNOCKOUT = "#f5f5f5"
 FONT = "system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
 WIDTH = 680

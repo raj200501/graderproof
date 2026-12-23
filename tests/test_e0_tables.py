@@ -192,10 +192,15 @@ G5_THRESHOLD = "0.90"  # the G5 threshold as the documents write it (docs/claims
 G5_COMPARISONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "README.md",
-        "recall {e0.recall} (95% CI {e0.recall_lo} to {e0.recall_hi}), short of its "
-        "preregistered 0.90 target and reported as a negative result, at precision "
-        "{e0.precision} (95% CI {e0.precision_lo} to {e0.precision_hi}), which met it",
-        ("e0.recall < T", "e0.precision >= T"),
+        "recall {e0.recall} (95% CI {e0.recall_lo} to {e0.recall_hi}), short of the "
+        "preregistered 0.90 target: a negative result",
+        ("e0.recall < T",),
+    ),
+    (
+        "README.md",
+        "precision {e0.precision} (95% CI {e0.precision_lo} to {e0.precision_hi}), which met "
+        "the 0.90 target",
+        ("e0.precision >= T",),
     ),
     (
         "README.md",
@@ -205,11 +210,6 @@ G5_COMPARISONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("e0.recall < T", "e0.precision >= T"),
     ),
     ("README.md", "Recall, {e0.recall}, missed the preregistered 0.90 target", ("e0.recall < T",)),
-    (
-        "README.md",
-        "G5 records that E0 recall, {e0.recall}, is below its preregistered 0.90 threshold",
-        ("e0.recall < T",),
-    ),
     ("README.md", "recall, {e0.recall}, missed its 0.90 target", ("e0.recall < T",)),
     (
         "docs/REPORT.md",

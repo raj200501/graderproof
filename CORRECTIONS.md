@@ -2,6 +2,12 @@
 
 Every changed or withdrawn claim gets a dated entry here (non-negotiable 3): what was claimed, where, what changed, why, and the artifact behind the new claim.
 
+## 2026-12-23: authorship and gate statements in README.md
+
+README.md's "How this was built" said that every commit is authored under the maintainer's name and carries a Co-Authored-By trailer for Claude. The eight bootstrap commits of 2026-10-23 are authored by Claude, and two commits carry no trailer: the owner's commit of the brief and a merge made on GitHub. The sentence now says so.
+
+Its Status section listed G2 (static quality) as passing. From e0992d9 until this correction, G2 failed on a `type: ignore` without a reason in tests/test_version.py, which `make ci` does not check. The comment now gives its reason, and `make test` runs G2's source scans (D67).
+
 ## 2026-12-23: E0 counted some solutions twice
 
 docs/REPORT.md section 5.4 gives the number of E0 variants counted in the results (`e0.n_headline`, from `artifacts/e0/summary.json`) and the mean per-task mutation score (`e0.mutation_mean`). In dup-finder, sms-segments, and wrap-text, a model proposal was byte-identical to a classical variant of the same kind, and the audit executed and counted both, so one solution weighed twice in its task's mutation score and in the count (CQ-05). `tools/e0_duplicates.py` recomputes E0 with one copy of each and banks the result in `artifacts/e0/duplicates.json`. No task's false-accept or false-reject flag changes, so recall, precision, and every E0 rate stay as reported. The count drops by the repeated copies, the mutation scores of dup-finder and sms-segments move slightly (`tasks` in that file), and the mean is unchanged at two decimals. Section 5.4 now says so (`e0.dup_copies`, `e0.dup_mutation_mean`). The banked artifacts stay as banked, audits now skip such repeats (D54), and `make verify` re-derives the file. The same check cannot be run on the HumanEval audit, whose evidence was lost (D47).

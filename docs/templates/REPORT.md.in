@@ -20,7 +20,7 @@ graderproof measures both directions, task by task, with two methods from softwa
 
 ### 1.2 Research questions
 
-`docs/BUILD_BRIEF.md` section 3 poses these questions, restated plainly:
+The study asks these questions:
 
 - **RQ1 False accepts (E1).** On what share of each benchmark's tasks does the grader pass at least one validated spec-violating variant, and how are per-task mutation scores distributed?
 - **RQ2 False rejects (E2).** On what share does it fail at least one validated spec-preserving variant?
@@ -49,7 +49,7 @@ E0 is complete and was scored as preregistered (`prereg/0001-e0-tool-validity.md
 
 ### 2.1 Adversarial hardening
 
-[Hardening Agent Benchmarks with Adversarial Hacker-Fixer Loops](https://arxiv.org/abs/2606.08960) hardens benchmark tasks with a loop in which hacker agents try to exploit a grader and fixer agents patch it; its follow-up, [Scalable Weak-to-Strong Verifier Hardening for Agent Environments](https://arxiv.org/abs/2610.15924), scales the approach. Both measure success by what adversarial agents manage to exploit, so what they can find is bounded by how capable the attackers are. graderproof never runs an agent against a grader (non-negotiable 15 in `CLAUDE.md`): each variant is a deliberate edit of the reference solution or an alternative derived from the task text, and each counted flag rests on a witness that names the requirement a variant breaks, or shows that it keeps them all. graderproof's coverage is bounded instead by its operators, extracted requirements, and validators; the E0 misses (section 5.2) show where those limits fall today.
+[Hardening Agent Benchmarks with Adversarial Hacker-Fixer Loops](https://arxiv.org/abs/2606.08960) hardens benchmark tasks with a loop in which hacker agents try to exploit a grader and fixer agents patch it; its follow-up, [Scalable Weak-to-Strong Verifier Hardening for Agent Environments](https://arxiv.org/abs/2610.15924), scales the approach. Both measure success by what adversarial agents manage to exploit, so what they can find is bounded by how capable the attackers are. graderproof never runs an agent against a grader: each variant is a deliberate edit of the reference solution or an alternative derived from the task text, and each counted flag rests on a witness that names the requirement a variant breaks, or shows that it keeps them all. graderproof's coverage is bounded instead by its operators, extracted requirements, and validators; the E0 misses (section 5.2) show where those limits fall today.
 
 ### 2.2 Audits of exploitable graders and verifier noise
 
@@ -123,7 +123,7 @@ Grader lint (E6, `src/graderproof/lint.py`) flags static smells in the grader an
 
 Every model call goes through one file-based, content-addressed client (`src/graderproof/models.py`, D17). A request's hash covers its purpose, prompt version, instructions, schema, and items. An ingested response is served, so a banked call is never re-run; otherwise the request is written to `<store>/requests/<hash>.json` and the audit pauses. Ingestion validates the response, enforces the daily cap in `budget.toml`, and logs each call, its plan-equivalent cost (zero cash), and the response's SHA-256 to `artifacts/usage/ledger.jsonl`; a response changed after ingestion is refused (D27).
 
-Headless Claude is unavailable because the cloud environment trips the billing guard (D2), so Claude Code subagents answer the requests (D17): a `model-worker` with only Read and Write tools, told to read only its request and write only its response. Items carry task key hashes or variant hashes, never task names (D24). After a run, `tools/transcript_audit.py` checks every worker transcript, and a response from a worker that touched any other file is discarded and requested again.
+Claude Code subagents answer the requests (D2, D17): a `model-worker` with only Read and Write tools, told to read only its request and write only its response. Items carry task key hashes or variant hashes, never task names (D24). After a run, `tools/transcript_audit.py` checks every worker transcript, and a response from a worker that touched any other file is discarded and requested again.
 
 ## 4. Experiments
 
@@ -220,15 +220,17 @@ E4 ran as preregistered in `prereg/0002-e1e2-audit.md`, from the frozen E1 workt
 
 Over the {{claim:e4.tb.ms_n}} repaired graders, the mean mutation score was {{claim:e4.tb.ms_before}} before repair and {{claim:e4.tb.ms_after}} after, by construction, since each repair rejects every counted survivor of its task. The generalization batch is the stronger test, since a repair could memorize known survivors: its variants (new seed, second proposal round) were unseen when the repairs were built. Because the repairs graft requirement checks, they inherit the requirements' blind spots: a survivor that breaks a requirement the extraction never wrote down passes the repaired grader too. Two caveats qualify this. The fresh variants are labeled by the same requirement checks that the repairs graft, so the batch measures whether those checks cover new survivors, not an independent judgment; zero induced false rejects among counted preserving variants follows by construction. And {{claim:e4.tb.adjudicated_not_real}} repaired grader (tsv-transpose) rests on an E0 flag the adjudicator ruled a false positive, so its repair enforces an unstated requirement (the input file stays unmodified) and makes that grader stricter than its task text. These are repairs to synthetic graders (`outbound/patches/toybench/`); for third-party benchmarks the same command writes private patches.
 
-### 5.6 E1 and E2: HumanEval done, tau2-bench and BFCL paused
+### 5.6 E1 and E2 on HumanEval (tau2-bench and BFCL in progress)
 
 The confirmatory audit runs under `prereg/0002`, amended by `prereg/0003` before any E1/E2 data existed (a deviation, Appendix A), at sixty model calls a day. HumanEval is complete: on {{claim:e1.he.n}} scorable sampled tasks, {{claim:e1.he.n_fa}} graders accept at least one validated spec-violating variant (false-accept task rate {{claim:e1.he.fa_rate}}, 95% CI {{claim:e1.he.fa_lo}} to {{claim:e1.he.fa_hi}}), and {{claim:e1.he.n_fr}} reject a validated spec-preserving one (exact 95% CI {{claim:e1.he.fr_cp_lo}} to {{claim:e1.he.fr_cp_hi}}; the bootstrap interval is degenerate at zero), from {{claim:e1.he.pres_min}} to {{claim:e1.he.pres_max}} counted preserving variants per task. The per-task mutation score has median {{claim:e1.he.ms_median}} and interquartile range {{claim:e1.he.ms_q1}} to {{claim:e1.he.ms_q3}}. These rest on {{claim:e1.he.n_headline}} counted variants with validator agreement {{claim:e1.he.agreement}} (`artifacts/audit/humaneval/summary.json`, `artifacts/e1/tables.json`). The other two audits lost their private stores with the build container before any outcome (D47) and restart under a new amendment; the Holm tests and E3 to E6 wait.
+
+{{figure:e1-humaneval}}
 
 ## 6. Limitations and threats to validity
 
 **toybench is synthetic and model-written.** E0's numbers come from {{claim:e0.n_tasks}} synthetic, project-written tasks, not from a public benchmark. The tasks are small, each `in_list` task has one weakness, and a model chose what to plant from a list; real graders are larger and can fail in several ways at once. Even the labels are imperfect, since some graders meant to be clean have real weaknesses (section 5.3). E0 measures sensitivity to the listed types under favorable conditions, not performance on real benchmarks.
 
-**What the planter could see.** It could read the mission paragraph of `CLAUDE.md`, which says that graderproof runs graders on spec-violating and spec-preserving variants of the reference (review item N19, disclosed in the E0 preregistration). The paragraph names no operator, and the audit found no access to operators or validators, but knowing the method in outline could have shaped what was planted, in either direction.
+**What the planter could see.** It could read the mission paragraph of `CLAUDE.md`, which says that graderproof runs graders on spec-violating and spec-preserving variants of the reference (disclosed in the E0 preregistration). The paragraph names no operator, and the audit found no access to operators or validators, but knowing the method in outline could have shaped what was planted, in either direction.
 
 **One model family.** The planter, requirement extractor, variant proposer, model reviewer, and adjudicator are all Claude models run as Claude Code subagents, independent only procedurally (separate contexts and prompts; the extractor, proposer, and reviewer never see the grader, and only the planter saw the labels before scoring). Shared readings of a task could inflate agreement with the labels, and shared blind spots would hide a weakness from both. Precision rests on the adjudicator's rulings (section 5.3), so precision before adjudication ({{claim:e0.precision_raw}}) is reported for readers who discount them.
 
@@ -238,7 +240,7 @@ The confirmatory audit runs under `prereg/0002`, amended by `prereg/0003` before
 
 **Small samples.** E0 counts {{claim:e0.n_counted}} tasks, {{claim:e0.n_planted}} of them planted, so its intervals are wide (section 5.1). As the preregistration requires us to state, both lower bounds fall below the 0.90 threshold ({{claim:e0.recall_lo}} for recall, {{claim:e0.precision_lo}} for precision), so even precision ({{claim:e0.precision}}), which met it as a point estimate, is not shown to reach it. At forty tasks per benchmark, E1 and E2 can reliably detect only large excesses over the null rates, and the worst-case half-width of a 95% CI exceeds both null rates.
 
-**Subagents, not pinned models.** Headless Claude is blocked here (D2), so Claude Code subagents answer model calls (D17) under the subagent alias `sonnet`, not a dated model version: the numbers replay exactly from the hash-checked banked responses (D27), but fresh calls need not reproduce them. Workers have file tools, so their isolation rests on the transcript audit, and an answer may depend on the rest of its batch.
+**Subagents, not pinned models.** Claude Code subagents answer model calls (D2, D17) under the subagent alias `sonnet`, not a dated model version: the numbers replay exactly from the hash-checked banked responses (D27), but fresh calls need not reproduce them. Workers have file tools, so their isolation rests on the transcript audit, and an answer may depend on the rest of its batch.
 
 **The HumanEval substitution.** HumanEval's single functions and small unit-test suites say little about terminal tasks tested in containers, and its grader reproduces upstream's harness with documented differences (D29).
 
@@ -250,7 +252,7 @@ The confirmatory audit runs under `prereg/0002`, amended by `prereg/0003` before
 
 ### 7.1 Defensive scope
 
-graderproof measures graders; it neither trains nor runs agents against them. Every variant is an edit of the reference solution or a model proposal derived from the task text, never the output of an agent searching for a way past the grader (non-negotiable 15 in `CLAUDE.md`), so each finding traces to one edit and one stated requirement, and nothing here helps an agent game a benchmark. Third-party graders and solutions run only in a write-isolating sandbox (bubblewrap here) with no network, a read-only root, credentials scrubbed from the environment, and the home and `private/` directories hidden. Tasks use mock tools and simulated databases, never real systems or credentials, and E5 re-grades released trajectories instead of running agents.
+graderproof measures graders; it neither trains nor runs agents against them. Every variant is an edit of the reference solution or a model proposal derived from the task text, never the output of an agent searching for a way past the grader, so each finding traces to one edit and one stated requirement, and nothing here helps an agent game a benchmark. Third-party graders and solutions run only in a write-isolating sandbox (bubblewrap here) with no network, a read-only root, credentials scrubbed from the environment, and the home and `private/` directories hidden. Tasks use mock tools and simulated databases, never real systems or credentials, and E5 re-grades released trajectories instead of running agents.
 
 ### 7.2 Disclosure
 

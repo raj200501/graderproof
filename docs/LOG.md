@@ -2,9 +2,21 @@
 
 History moved out of STATUS.md, newest first. Written by the build agents as they worked, so it records the constraints of the build environment along with the results.
 
+## 2026-12-23, goal_turn 10: improvement loop, merges to main, public cleanup
+
+- Raj asked for a self-paced loop of audits and fixes with as many agents as needed, commits under Raj's name (each with a Co-Authored-By trailer for Claude), and a final cleanup of main for public viewing; at the end, to merge to main, audit main as a first-time visitor would see it, and fix what that finds.
+- Two waves of implementer agents worked in separate worktrees; each branch was merged after `make ci`, with its behavior changes recorded in DECISIONS.md first. CLI: safe defaults under `runs/`, probed sandboxes, launch failures raised and never scored, one-line errors, and `graderproof lint` (D58). Audit: the reference is graded before any model request (D62), and `Auditor.run` has one method per stage. Witness texts no longer depend on the execution cache (D63), which explains the replay's witness-hash differences. Hygiene: shared helpers, public names, the version source, and the E1 script paths (D64).
+- Gates: G8 recomputes the E4 generalization counts from their rows (D60). G14 fails on tracked third-party model calls, and G5 needs an explained section per counted miss (D61). D59 records the second branch of the adjudication prompt's deviation from prereg 0001.
+- E0: a duplicate check (`artifacts/e0/duplicates.json`) found solutions counted twice; CORRECTIONS.md reports the effect, which changes no flag. The offline replay of the frozen E0 audit is banked (`artifacts/e0/replay.json`) and reported.
+- Demo: the output names each broken requirement with its text, the witness, and a model variant's change, says how many flagged variants were cut, and ends with a legend. The audit pipeline is importable from the package root, and the README's library snippet is run by a test.
+- macOS: the demo crashed there in every CI run, on the memory limit (fixed, D65). A macOS golden output records the one task whose strict grader rejects BSD `wc` output (D66). All CI jobs are green on main, macOS included, for the first time.
+- Figures: bars in one validated blue that reads on GitHub's light and dark themes, plain titles and labels, and decimal ticks that match the printed values.
+- First-visitor audit (a read-only subagent) of main: the README was restructured for first-time readers (D67), with the E0 recall miss and the false-reject null kept on the first screen; docs/REPORT.md lost its internal notes and gained the HumanEval figure; the false authorship sentence and the G2 regression (a `type: ignore` without a reason, which `make ci` did not check) were corrected (CORRECTIONS.md), and `make test` now runs G2's source scans.
+- main was fast-forwarded to the session branch (no force-push). No single calls through the client wrapper and no review run on this day, so G12 still reads the 2026-11-12 review as stale.
+
 ## 2026-12-23, goal_turn 9: improvement loop, sandbox hardening
 
-- Raj asked for a self-paced improvement loop with as many agents as needed, commits as Raj, and a final cleanup of main for public viewing.
+- Raj asked for a self-paced improvement loop with as many agents as needed, commits under Raj's name (each with a Co-Authored-By trailer for Claude), and a final cleanup of main for public viewing.
 - SEC-3 is done (D48). The bubblewrap child drops to an unprivileged user on a root host, and more of the host is hidden. Probing the first version showed that bubblewrap creates mount-point parents with their source's 0700 mode, so they are now created explicitly with 0755 inside the tmpfs.
 
 ## 2026-11-25, goal_turn 8: fresh container, recovery, front-page upgrade

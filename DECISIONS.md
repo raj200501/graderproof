@@ -380,3 +380,32 @@ The `demo-macos` CI job (informational, `continue-on-error`) crashed with a trac
 ## D66 (2026-12-23) A macOS golden output for the demo
 
 With D65 the demo runs to completion on macOS, and its output differs from the Linux golden file in one task: BSD `wc -l` pads its count with spaces, so the status-json reference prints padded JSON and that task's byte-for-byte grader rejects the reference itself. The determinism pre-check reports the task as `stable_fail`, so it is not scored and gets no model requests (D62). The demo task stays as it is, since changing its reference would invalidate its recorded model responses. `tests/golden/demo_output.macos.txt` records the macOS output. It was built from the Linux golden file with exactly that task's block and the two summary lines replaced, and checked against the output of CI's macOS job, whose unified diff it reproduces line for line. `make demo` selects it on macOS (`uname -s` is Darwin), so the informational macOS job now checks a real expected output instead of failing on every run. A test keeps the two golden files in step. G4 still compares the Linux golden file.
+
+## D67 (2026-12-23) README for first-time readers, second pass
+
+Raj asked for a final pass on main for engineers and investors opening the repository for the first time, after an independent first-visitor audit. As in D42, "weaknesses" means defects in how the page reads, and negative and null results keep their prominence (non-negotiable 3). The audit found:
+
+- a first screen in internal codes (E0, E1/E2, E4, scorable, survivors, graft) with the result buried in a long sentence;
+- the loss of the tau2-bench and BFCL answers told five times;
+- a Status section of gate ids;
+- `make ship-check` offered as the visitor's check, though on a public clone it fails by design;
+- a diagram too wide to read;
+- figures whose axis is in percent while their values are decimals;
+- a sentence saying every commit is authored under the maintainer's name, which is false for the eight bootstrap commits;
+- and G2 failing at HEAD while the README said it passed: a `type: ignore` without a reason in tests/test_version.py, missed because `make ci` does not run G2's scans.
+
+The changes:
+
+- the first screen says what the tool does and what it found, in plain words;
+- its table names studies instead of codes and keeps the E0 recall miss and the false-reject null in their own rows;
+- the restart of tau2-bench and BFCL is told once, in a new Status and roadmap section that also names the release checks not yet passing;
+- `make verify` is the visitor's check;
+- the diagram runs top to bottom;
+- figure titles and labels are plain, with decimal ticks matching their values;
+- a table shows the two kinds of grader error;
+- the authorship sentence is corrected (CORRECTIONS.md);
+- the type-ignore gets its reason, and a test runs G2's source scans in `make test`.
+
+The E0 figure stays on the first screen. Every number is a registered claim, and no claim, gate, or check is weakened.
+
+The audit also suggested reporting the HumanEval false-accept hypothesis as already supported, because Holm's step-down rejects any hypothesis whose p-value is at most alpha / 3, whatever the other two benchmarks show. That needs a banked p-value, which artifacts/e1/tables.json does not have, so it waits for a later change. Until then the documents say the formal test runs once all three benchmarks finish, and give the interval.
