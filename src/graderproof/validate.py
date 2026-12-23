@@ -6,7 +6,8 @@ Two validators rule on every variant, and they never see the grader:
   the reference outcome and the variant outcome. A requirement that holds on the
   reference and fails on the variant is a machine-checkable witness of a violation; a
   variant on which every reference-satisfied requirement still holds is differential
-  evidence of preservation.
+  evidence of preservation. A requirement that cannot be evaluated on the variant
+  withholds the ruling.
 * :class:`ModelReviewer`: a model reads the task text, the reference solution, and
   the variant's diff (not its operator, not its intended label, not the witness) and
   rules ``violating``, ``preserving``, or ``unsure``.
@@ -94,16 +95,29 @@ def witness_validation(
     reference: Outcome,
     outcome: Outcome,
 ) -> tuple[Validation, dict[str, Any] | None]:
-    """Deterministic ruling plus the witness supporting it (None if no evidence)."""
+    """Deterministic ruling plus the witness behind it (None if no evidence).
+
+    Only requirements that hold on the reference are evaluated on the variant. One whose
+    checks raise on the variant outcome is recorded as errored, with its id and exception
+    type, and then no verdict is given ("could not evaluate"): a ``preserving`` ruling
+    always means that every reference-valid requirement held, and no ruling rests on a
+    partial evaluation. The witness is None only when no requirement holds on the
+    reference.
+    """
     broken: list[dict[str, Any]] = []
     held: list[str] = []
+    errored: list[dict[str, str]] = []
     for req in requirements:
         try:
             ok_ref, _ = holds(req, reference, reference)
-            if not ok_ref:
-                continue
+        except Exception:  # not valid on the reference, so no evidence either way
+            continue
+        if not ok_ref:
+            continue
+        try:
             ok, results = holds(req, outcome, reference)
-        except Exception:  # a check that cannot be evaluated is no evidence either way
+        except Exception as exc:  # the variant cannot be judged on this requirement
+            errored.append({"requirement": req.id, "error": type(exc).__name__})
             continue
         if ok:
             held.append(req.id)
@@ -115,6 +129,16 @@ def witness_validation(
                     "failed": [r.detail for r in results if not r.passed],
                 }
             )
+    if errored:
+        witness = {
+            "type": "requirements-errored",
+            "variant": variant.id,
+            "errored": errored,
+            "broken": broken,
+            "held": held,
+        }
+        names = ", ".join(f"{e['requirement']} ({e['error']})" for e in errored)
+        return Validation(WITNESS_VALIDATOR, None, f"could not evaluate {names}"), witness
     if broken:
         witness = {"type": "requirement-broken", "variant": variant.id, "broken": broken}
         first = broken[0]

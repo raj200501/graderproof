@@ -143,6 +143,55 @@ def test_uncompilable_patterns_and_raising_checks() -> None:
     assert v2.verdict is None and w2 is None
 
 
+def test_call_args_that_are_not_an_object_break_the_requirement() -> None:
+    """CQ-06 reproduction: R1 needs a refund call for order A1; the variant's call has
+    args "A1" (a string). R1 used to raise inside the check, the error was swallowed,
+    and the variant was ruled preserving on R2 alone."""
+    r1 = Requirement(
+        "R1",
+        "refund order A1",
+        ({"type": "trajectory_includes", "tool": "refund", "args": {"order": "A1"}},),
+    )
+    r2 = Requirement(
+        "R2", "a.txt says ok", ({"type": "file_contains", "path": "a.txt", "text": "ok"},)
+    )
+    ref = Outcome(
+        files={"a.txt": "ok\n"}, trajectory=({"tool": "refund", "args": {"order": "A1"}},)
+    )
+    out = Outcome(files={"a.txt": "ok\n"}, trajectory=({"tool": "refund", "args": "A1"},))
+    v, w = witness_validation(variant(), [r1, r2], ref, out)
+    assert v.verdict is VariantKind.VIOLATING and v.evidence == "R1: trajectory lacks refund"
+    assert w is not None and w["type"] == "requirement-broken"
+    assert [b["requirement"] for b in w["broken"]] == ["R1"]
+
+
+def nested(depth: int) -> str:
+    """JSON nested ``depth`` arrays deep: valid, but too deep for ``json.loads``."""
+    return "[" * depth + "]" * depth
+
+
+def test_a_requirement_that_raises_on_the_variant_withholds_the_verdict() -> None:
+    """A reference-valid requirement whose check raises on the variant is recorded as
+    errored (id and exception type), and no verdict is given in either direction."""
+    deep = Requirement(
+        "R2",
+        "s.json has a = 1",
+        ({"type": "file_json", "path": "s.json", "pointer": "/a", "equals": 1},),
+    )
+    ref = Outcome(files={"a.txt": "ok\n", "s.json": '{"a": 1}'})
+    for text, held, broken in (("ok\n", ["R1"], []), ("no\n", [], ["R1"])):
+        out = Outcome(files={"a.txt": text, "s.json": nested(100_000)})
+        v, w = witness_validation(variant(VariantKind.PRESERVING), [REQ, deep], ref, out)
+        assert v.validator == WITNESS_VALIDATOR and v.verdict is None
+        assert v.evidence == "could not evaluate R2 (RecursionError)"
+        assert w is not None and w["type"] == "requirements-errored"
+        assert w["errored"] == [{"requirement": "R2", "error": "RecursionError"}]
+        assert w["held"] == held and [b["requirement"] for b in w["broken"]] == broken
+    # a requirement that does not hold on the reference is skipped, never errored
+    v, w = witness_validation(variant(), [REQ, deep], REF, Outcome(files={"a.txt": "ok"}))
+    assert v.verdict is VariantKind.PRESERVING and w is not None and w["held"] == ["R1"]
+
+
 def test_model_items_carry_hashes_not_names(tmp_path: Path) -> None:
     client = store(tmp_path)
     item = RequirementExtractor(client).item(TASK, REF)

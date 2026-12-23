@@ -215,11 +215,18 @@ def normalize(text: str, mode: str) -> str:
 
 
 def _call_matches(call: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
+    """Whether a trajectory call has the spec's tool and every argument the spec names.
+
+    A call whose ``args`` is not an object (a string or a list, say) matches no spec that
+    names arguments; a spec that names none matches on the tool alone.
+    """
     if call.get("tool") != spec.get("tool"):
         return False
-    args = call.get("args") or {}
     want = spec.get("args") or {}
-    return all(args.get(k) == v for k, v in want.items())
+    if not want:
+        return True
+    args = call.get("args") or {}
+    return isinstance(args, Mapping) and all(args.get(k) == v for k, v in want.items())
 
 
 def _first_index(traj: Sequence[Mapping[str, Any]], spec: Mapping[str, Any]) -> int | None:
