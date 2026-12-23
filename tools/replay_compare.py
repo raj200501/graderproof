@@ -16,14 +16,19 @@ directory and from the banked directory (``artifacts/e0``) and prints one line e
 
 The last line is ``replay-compare: MATCH``, ``replay-compare: MATCH (witness hashes differ
 in N rows)``, or ``replay-compare: DIFFER``; the exit status is 0 for a match and 1
-otherwise. ``--json PATH`` also writes these results as a JSON object. Standard library
+otherwise. ``--json PATH`` also writes these results as a JSON object. ``--bank PATH`` writes
+them as a banked artifact instead: directories relative to the repository, plus a
+``provenance`` block with the replayed commit (the banked summary's ``git_sha``), the commit
+and dirtiness of the checkout that ran the comparison, and the UTC time. Standard library
 only.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
+import subprocess
 import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -150,6 +155,47 @@ def compare(replay: Path, banked: Path, strict: bool = False) -> dict[str, Any]:
     return result
 
 
+def relative(path: Path, root: Path) -> str:
+    """``path`` relative to ``root`` as a POSIX path, or unchanged when it lies outside."""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def git_state(root: Path) -> tuple[str | None, bool | None]:
+    """The checkout's commit and whether it has uncommitted changes (None outside git)."""
+    try:
+        sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None, None
+    return sha, bool(dirty)
+
+
+def banked_record(
+    result: Mapping[str, Any], replay: Path, banked: Path, root: Path, now: str
+) -> dict[str, Any]:
+    """The comparison as a banked artifact: repository-relative paths and provenance."""
+    record = dict(result)
+    record["replay_dir"] = relative(replay, root)
+    record["banked_dir"] = relative(banked, root)
+    summary = json.loads((banked / "summary.json").read_text(encoding="utf-8"))
+    prov = summary.get("provenance") if isinstance(summary, dict) else None
+    sha, dirty = git_state(root)
+    record["provenance"] = {
+        "replayed_commit": prov.get("git_sha") if isinstance(prov, dict) else None,
+        "compared_at_commit": sha,
+        "git_dirty": dirty,
+        "created_utc": now,
+    }
+    return record
+
+
 def lines(result: Mapping[str, Any]) -> list[str]:
     """The human-readable comparison, one line per part, then the verdict."""
     t, v, s = result["tasks"], result["variants"], result["summary"]
@@ -201,6 +247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--replay", type=Path, required=True, help="the replay's output directory")
     ap.add_argument("--banked", type=Path, default=Path("artifacts/e0"), help="banked directory")
     ap.add_argument("--json", type=Path, help="also write the comparison here as JSON")
+    ap.add_argument("--bank", type=Path, help="write the comparison here as a banked artifact")
     ap.add_argument("--strict", action="store_true", help="fail on witness hash differences too")
     args = ap.parse_args(argv)
     for d in (args.replay, args.banked):
@@ -213,6 +260,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if args.bank:
+        root = Path(__file__).resolve().parent.parent
+        now = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        record = banked_record(result, args.replay, args.banked, root, now)
+        args.bank.parent.mkdir(parents=True, exist_ok=True)
+        args.bank.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return 0 if result["verdict"] != "differ" else 1
 
 

@@ -13,10 +13,10 @@ graderproof runs third-party graders, task repositories, and benchmark scripts, 
 | Backend | Isolation | Used for |
 |---|---|---|
 | bubblewrap (`bwrap`) | read-only view of the host; only the run's workspace writable; no network; private PID, IPC, and UTS namespaces; a fresh `/tmp`; every home directory, `/root`, `/run`, and graderproof's `private/` hidden; on a host that runs as root, the child drops to an unprivileged user (DECISIONS.md D48) | all third-party code |
-| user and network namespace (`unshare -rn`) | no network, but no write isolation | this project's own tasks only |
-| local | none beyond the scrubbed environment and limits | tests only |
+| user and network namespace (`unshare -rn`) | no network, but no write isolation | tasks the user wrote, only by explicit choice (`--allow-unisolated`) |
+| local | none beyond the scrubbed environment and limits | tests, and tasks the user wrote, by explicit choice (`--sandbox local`) |
 
-Every backend runs the child with a scrubbed environment (no tokens, API keys, SSH agent, or cloud credentials; `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`) and limits on CPU time, memory, file size, output, and wall-clock time. A task marked `third_party = true` in its `task.toml` is refused under any backend that does not isolate writes.
+Every backend runs the child with a scrubbed environment (no tokens, API keys, SSH agent, or cloud credentials; `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`) and limits on CPU time, memory, file size, output, and wall-clock time. A task marked `third_party = true` in its `task.toml` is refused under any backend that does not isolate writes. Every backend is probed before the first task runs, and a command that never started is reported as an infrastructure error, never scored as the grader's verdict.
 
 ## Known limitations
 

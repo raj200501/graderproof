@@ -254,3 +254,21 @@ def test_compare_main_writes_json_and_sets_the_exit_status(
     assert "summary.json is missing" in capsys.readouterr().err
     (replay / "variants.jsonl").write_text("")
     assert rc.main(["--replay", str(replay), "--banked", str(banked)]) == 1
+
+
+def test_banked_record_is_relative_and_carries_provenance(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    banked = root / "artifacts" / "e0"
+    replay = root / "runs" / "replay-e0" / "out"
+    for d in (banked, replay):
+        d.mkdir(parents=True)
+    (banked / "summary.json").write_text(json.dumps({"provenance": {"git_sha": "abc123"}}))
+    result = {"schema": rc.SCHEMA, "replay_dir": str(replay), "verdict": "match"}
+    record = rc.banked_record(result, replay, banked, root, "2026-12-23T00:00:00Z")
+    assert record["replay_dir"] == "runs/replay-e0/out"
+    assert record["banked_dir"] == "artifacts/e0"
+    assert record["verdict"] == "match" and result["replay_dir"] == str(replay)  # not mutated
+    prov = record["provenance"]
+    assert prov["replayed_commit"] == "abc123" and prov["created_utc"] == "2026-12-23T00:00:00Z"
+    assert prov["compared_at_commit"] is None and prov["git_dirty"] is None  # not a git checkout
+    assert rc.relative(tmp_path / "elsewhere", root) == str(tmp_path / "elsewhere")

@@ -14,6 +14,8 @@ status 0 or 1. The checks:
 * ``e0-tables``: tools/e0_tables.py rebuilds the E0 report tables from those recomputed
   results into ``<out>/e0-tables.json``; it must equal artifacts/e0/tables.json.
 * ``e1-tables``: ``tools/e1_tables.py --check`` (the preregistered E1/E2 summaries).
+* ``e0-duplicates``: ``tools/e0_duplicates.py --check`` (the E0 solutions counted twice
+  before D54, and what dropping the repeats changes).
 * ``aggregate <dir>``: for artifacts/e0 and every artifacts/audit/<benchmark>, the summary's
   ``aggregate`` (and its ``e1`` and ``e2`` copies) must equal a recomputation from the
   banked rows. Flags and per-task mutation scores are recomputed from variants.jsonl and
@@ -145,6 +147,13 @@ def check_e1_tables(repo: Path) -> Check:
     return Check("e1-tables", proc.returncode == 0, f"tools/e1_tables.py --check: {text}")
 
 
+def check_e0_duplicates(repo: Path) -> Check:
+    """``tools/e0_duplicates.py --check``."""
+    proc = run([sys.executable, str(repo / "tools" / "e0_duplicates.py"), "--check"], repo)
+    text = last_line(proc.stdout + proc.stderr)
+    return Check("e0-duplicates", proc.returncode == 0, f"tools/e0_duplicates.py --check: {text}")
+
+
 def estimate(values: Sequence[bool], seed: int, replicates: int) -> dict[str, Any] | None:
     """``{point, ci, n}`` of the share of true values, as ship-check recomputes it."""
     point = sc.ratio(sum(values), len(values))
@@ -264,6 +273,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     checks = [check_e0_results(REPO, out), check_e0_tables(REPO, out), check_e1_tables(REPO)]
+    checks.append(check_e0_duplicates(REPO))
     checks += [check_aggregate(REPO, d) for d in audit_dirs(REPO)]
     checks.append(check_freshness(REPO))
     for c in checks:

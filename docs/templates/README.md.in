@@ -144,7 +144,7 @@ The full method is in [docs/REPORT.md](docs/REPORT.md).
 
 ## Use it on your own benchmark
 
-**Requirements.** Python 3.11 or later and `uv`, plus git and make. Auditing code you did not write needs Linux with bubblewrap (`sudo apt-get install bubblewrap`): graderproof refuses to run a third-party task (`third_party = true` in its `task.toml`) without write isolation. The demo runs anywhere, because its tasks are project-written.
+**Requirements.** Python 3.11 or later and `uv`, plus git and make. Auditing code you did not write needs Linux with bubblewrap (`sudo apt-get install bubblewrap`): graderproof refuses to run a third-party task (`third_party = true` in its `task.toml`) without write isolation. The demo runs anywhere, because its tasks are project-written; for tasks you wrote yourself on a host without bubblewrap, pass `--allow-unisolated` (a network namespace, else no isolation) or `--sandbox local`.
 
 **Task format.** A task is a directory; the demo's refund task is a complete example to copy ([docs/TASK_FORMAT.md](docs/TASK_FORMAT.md) has every field):
 
@@ -159,21 +159,21 @@ examples/demo/refund/
 
 Adapters convert existing suites into this format from pinned commits: [HumanEval](docs/adapters/humaneval.md), [BFCL](docs/adapters/bfcl.md), and [tau2-bench](docs/adapters/tau2.md).
 
-**Run an audit.** Keep your run's model store and usage ledger under the git-ignored `runs/`:
+**Run an audit.** The model store and usage ledger default to the git-ignored `runs/`, and `--sandbox auto` (the default) means bubblewrap or a refusal:
 
 ```bash
-uv run graderproof audit path/to/tasks --sandbox bwrap --out runs/audit \
-    --store runs/model_calls --ledger runs/usage/ledger.jsonl
+uv run graderproof lint path/to/tasks                  # static grader smells, no model calls
+uv run graderproof audit path/to/tasks --out runs/audit
 ```
 
-**Answer model requests.** Requirement extraction and the independent review need a model. graderproof writes each request as a self-describing JSON file (instructions, items, response schema) under `runs/model_calls/requests/` and exits with status `3`. Answer it by writing the response under `runs/model_calls/responses/` with the same file name, using any model or by hand; in Claude Code, the `model-worker` subagent ([.claude/agents/model-worker.md](.claude/agents/model-worker.md)) does exactly this, one request per worker. Then ingest the answers and rerun the same audit command:
+**Answer model requests.** Requirement extraction and the independent review need a model. graderproof never calls a model itself. It writes each request as a self-describing JSON file (instructions, items, response schema) under `runs/model_calls/requests/` and exits with status `3`. Answer it by writing the response under `runs/model_calls/responses/` with the same file name, using any model or by hand; in Claude Code, the `model-worker` subagent ([.claude/agents/model-worker.md](.claude/agents/model-worker.md)) does exactly this, one request per worker. Then ingest the answers and rerun the same audit command:
 
 ```bash
-uv run graderproof models pending --store runs/model_calls
-uv run graderproof models ingest --store runs/model_calls --ledger runs/usage/ledger.jsonl
+uv run graderproof models pending    # what is unanswered, and where each answer goes
+uv run graderproof models ingest     # record the answers; then rerun the audit command
 ```
 
-A new benchmark usually takes three rounds: requirements, then proposals and reviews of the classical variants, then reviews of the proposed variants. Every response is banked under the hash of its request, so a rerun never asks the same question twice and the whole audit replays offline. When the audit finishes, `uv run graderproof repair path/to/tasks --evidence runs/audit/evidence --out runs/repair --benchmark mine` synthesizes and validates repairs.
+A new benchmark usually takes three rounds: requirements, then proposals and reviews of the classical variants, then reviews of the proposed variants. Every response is banked under the hash of its request, so a rerun never asks the same question twice and the whole audit replays offline. A finished audit prints which tasks were flagged and where their evidence is. `uv run graderproof repair path/to/tasks --evidence runs/audit/evidence --out runs/repair --benchmark mine` then synthesizes and validates repairs and writes the patches to `runs/repair/patches/`.
 
 ## Design notes for engineers
 

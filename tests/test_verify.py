@@ -194,7 +194,7 @@ def test_verify_passes_on_the_banked_artifacts(
     assert verify.main(["--out", str(tmp_path)]) == 0
     out = capsys.readouterr().out.splitlines()
     names = [line.split()[1] for line in out[:-1]]
-    assert names[:3] == ["e0-results", "e0-tables", "e1-tables"]
+    assert names[:4] == ["e0-results", "e0-tables", "e1-tables", "e0-duplicates"]
     assert "freshness" in names
     assert any(n == "aggregate" for n in names)
     assert all(" OK " in line for line in out[:-1]), out
@@ -207,3 +207,12 @@ def test_make_verify_runs_this_tool_offline() -> None:
     text = (REPO / "Makefile").read_text()
     assert "\nverify: ## " in text
     assert "\t@GRADERPROOF_NO_MODEL_CALLS=1 $(PY) tools/verify.py\n" in text
+
+
+def test_e0_duplicates_check_fails_on_an_edited_report(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "tools").mkdir(parents=True)
+    script = repo / "tools" / "e0_duplicates.py"
+    script.write_text("import sys\nprint('e0-duplicates: differs', file=sys.stderr)\nsys.exit(1)\n")
+    check = verify.check_e0_duplicates(repo)
+    assert not check.ok and check.name == "e0-duplicates" and "differs" in check.evidence

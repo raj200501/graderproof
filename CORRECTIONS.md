@@ -2,6 +2,10 @@
 
 Every changed or withdrawn claim gets a dated entry here (non-negotiable 3): what was claimed, where, what changed, why, and the artifact behind the new claim.
 
+## 2026-12-23: E0 counted some solutions twice
+
+docs/REPORT.md section 5.4 gives the number of E0 variants counted in the results (`e0.n_headline`, from `artifacts/e0/summary.json`) and the mean per-task mutation score (`e0.mutation_mean`). In dup-finder, sms-segments, and wrap-text, a model proposal was byte-identical to a classical variant of the same kind, and the audit executed and counted both, so one solution weighed twice in its task's mutation score and in the count (CQ-05). `tools/e0_duplicates.py` recomputes E0 with one copy of each and banks the result in `artifacts/e0/duplicates.json`. No task's false-accept or false-reject flag changes, so recall, precision, and every E0 rate stay as reported. The count drops by the repeated copies, the mutation scores of dup-finder and sms-segments move slightly (`tasks` in that file), and the mean is unchanged at two decimals. Section 5.4 now says so (`e0.dup_copies`, `e0.dup_mutation_mean`). The banked artifacts stay as banked, audits now skip such repeats (D54), and `make verify` re-derives the file. The same check cannot be run on the HumanEval audit, whose evidence was lost (D47).
+
 ## 2026-12-23: toybench card rows relabeled
 
 The toybench grader card (docs/cards/toybench.md) labeled its first two rates "graders that accept at least one broken solution" and "graders that reject at least one correct solution". Both rates count flags before adjudication, including the flags the independent adjudicator ruled false positives (review item N10). The rows now say so. The card already gives precision before and after adjudication, and no number changes.
