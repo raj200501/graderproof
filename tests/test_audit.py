@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import ship_check as sc
 
 from graderproof import demo
 from graderproof.adapters.toybench import ToybenchAdapter
@@ -58,6 +59,16 @@ def test_demo_matches_golden_without_isolation(monkeypatch: pytest.MonkeyPatch) 
     assert demo.run_demo(DEMO, DEMO / "model_store", LEDGER, BUDGET) == GOLDEN.read_text()
 
 
+def g6_on(root: Path, rows: Sequence[Mapping[str, Any]]) -> sc.Result:
+    """Gate G6 on one audit directory holding ``rows`` as its variants.jsonl."""
+    path = root / "artifacts" / "audit" / "demo" / "variants.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+    ctx = sc.Ctx(origin=root, work=root / "work", fast=True)
+    ctx.clone = root
+    return sc.g6_validation_integrity(ctx)
+
+
 def test_audit_writes_public_and_evidence_outputs(tmp_path: Path) -> None:
     tasks = ToybenchAdapter().load(DEMO)
     results, evidence = auditor(tmp_path, DEMO / "model_store").run(tasks)
@@ -85,6 +96,32 @@ def test_audit_writes_public_and_evidence_outputs(tmp_path: Path) -> None:
     assert all("files" not in v for v in variants)
     headline = [v for v in variants if v["counted_in_headline"]]
     assert headline and all(len(v["witness_sha256"]) == 64 for v in headline)
+    # NC-17: the review label names the backend and model the ledger records for the
+    # recorded demo answers, and G6 still finds two distinct validators per headline row
+    ledger = [json.loads(x) for x in LEDGER.read_text().splitlines() if x.strip()]
+    stems = {p.stem for p in (DEMO / "model_store" / "responses").glob("*.json")}
+    answered = {
+        f"model:{r['backend']}:{r['model']}/review/v1"
+        for r in ledger
+        if r["request"] in stems and r["purpose"] == "review"
+    }
+    names = {x["validator"] for v in variants for x in v["validations"]}
+    assert names == {WITNESS_VALIDATOR, *answered} and len(answered) == 1
+    assert g6_on(tmp_path / "g6", variants).ok
+    banked_form = [
+        {
+            **v,
+            "validations": [
+                {**x, "validator": "model:claude-subagent/review/v1"}
+                if x["validator"] != WITNESS_VALIDATOR
+                else x
+                for x in v["validations"]
+            ],
+        }
+        for v in headline[:3]
+    ]
+    mixed = g6_on(tmp_path / "g6-mixed", [*banked_form, *variants[3:]])
+    assert mixed.ok, mixed.evidence
     ev = json.loads(next((tmp_path / "ev").glob("*.json")).read_text())
     assert ev["schema"] == "graderproof.evidence/1" and ev["variants"][0]["files"]
     write_outputs(

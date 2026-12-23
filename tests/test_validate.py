@@ -84,13 +84,20 @@ def store(tmp_path: Path) -> ModelClient:
     return ModelClient(tmp_path / "store", tmp_path / "ledger.jsonl", budget, disabled=False)
 
 
-def respond(client: ModelClient, exc: PendingWorkError, make: object) -> None:
+def respond(
+    client: ModelClient,
+    exc: PendingWorkError,
+    make: object,
+    backend: str = "test",
+    model: str = "m",
+) -> None:
     for h in exc.hashes:
         req = json.loads((client.store / "requests" / f"{h}.json").read_text())
         items = {i["id"]: make(i) for i in req["items"]}  # type: ignore[operator]  # test callback
         path = client.store / "responses" / f"{h}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"request": h, "backend": "test", "model": "m", "items": items}))
+        doc = {"request": h, "backend": backend, "model": model, "items": items}
+        path.write_text(json.dumps(doc))
         client.ingest(h)
 
 
@@ -112,7 +119,61 @@ def test_reviewer_round_trip_and_item_content(tmp_path: Path) -> None:
     out = reviewer.review([(TASK, v1), (TASK, v2)])
     assert out[v1.id].verdict is VariantKind.VIOLATING and out[v1.id].evidence.startswith("R1:")
     assert out[v2.id].verdict is None
-    assert out[v1.id].validator == reviewer.name
+    assert {x.validator for x in out.values()} == {"model:test:m/review/v1"}
+    assert reviewer.name == "model:unanswered/review/v1"  # for a variant with no answer
+
+
+def test_review_validator_names_the_backend_that_answered(tmp_path: Path) -> None:
+    """NC-17: a review validation names the backend and model of the ingested response
+    that answered it (as the ledger records them), not a fixed label."""
+    client = store(tmp_path)
+    reviewer = ModelReviewer(client, batch_size=1)
+    v1, v2 = variant(), variant(VariantKind.PRESERVING)
+    with pytest.raises(PendingWorkError) as exc:
+        reviewer.review([(TASK, v1), (TASK, v2)])
+    who: dict[str, str] = {}
+    answerers = [("local-runner", "qwen-7b"), ("hand-written", "newcomer-audit-simulation")]
+    answer = {"verdict": "violating", "reason": "x"}
+    for h, (backend, model) in zip(exc.value.hashes, answerers, strict=True):
+        req = json.loads((client.store / "requests" / f"{h}.json").read_text())
+        who[req["items"][0]["id"]] = f"{backend}:{model}"
+        respond(client, PendingWorkError([h]), lambda i: answer, backend, model)
+    out = reviewer.review([(TASK, v1), (TASK, v2)])
+    assert {k: x.validator for k, x in out.items()} == {
+        k: f"model:{name}/review/v1" for k, name in who.items()
+    }
+
+
+def test_an_item_answered_twice_names_the_backend_of_the_served_answer(tmp_path: Path) -> None:
+    v1, v2 = variant(), variant(VariantKind.PRESERVING)
+    first = {"verdict": "violating", "reason": "a"}
+    for case, second in (("same", first), ("differs", {"verdict": "preserving", "reason": "b"})):
+        (tmp_path / case).mkdir()
+        client = store(tmp_path / case)
+        with pytest.raises(PendingWorkError) as both:
+            ModelReviewer(client, batch_size=2).review([(TASK, v1), (TASK, v2)])
+        with pytest.raises(PendingWorkError) as alone:
+            ModelReviewer(client, batch_size=1).review([(TASK, v1)])
+        respond(client, both.value, lambda i: first, "a", "m1")
+        respond(client, alone.value, lambda i, ans=second: ans, "b", "m2")
+        out = ModelReviewer(client).review([(TASK, v1), (TASK, v2)])
+        assert out[v2.id].validator == "model:a:m1/review/v1"
+        if case == "same":  # identical answers from two backends: both are named
+            assert out[v1.id].validator == "model:a:m1+b:m2/review/v1"
+        else:  # only the backend whose answer was served is named
+            served = "a:m1" if out[v1.id].verdict is VariantKind.VIOLATING else "b:m2"
+            assert out[v1.id].validator == f"model:{served}/review/v1"
+
+
+def test_a_served_answer_without_its_request_file_names_no_backend(tmp_path: Path) -> None:
+    client = store(tmp_path)
+    reviewer = ModelReviewer(client)
+    with pytest.raises(PendingWorkError) as exc:
+        reviewer.review([(TASK, variant())])
+    respond(client, exc.value, lambda i: {"verdict": "violating", "reason": "x"})
+    (client.store / "requests" / f"{exc.value.hashes[0]}.json").unlink()
+    out = reviewer.review([(TASK, variant())])
+    assert out[variant().id].validator == "model:unknown/review/v1"
 
 
 def test_extractor_round_trip(tmp_path: Path) -> None:

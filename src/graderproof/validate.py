@@ -169,18 +169,71 @@ _clip = clip
 """The former private name, kept while rootcause.py and a test still import it."""
 
 
+def review_validator(served_by: str) -> str:
+    """Validator name of a model review answered by ``served_by`` (``backend:model``)."""
+    return f"model:{served_by}/{REVIEW_PROMPT_VERSION}"
+
+
+def answered_by(
+    client: ModelClient,
+    purpose: str,
+    prompt_version: str,
+    instructions: str,
+    schema: Mapping[str, Any],
+    items: Sequence[Mapping[str, Any]],
+    answers: Mapping[str, Mapping[str, Any]],
+) -> dict[str, str]:
+    """``backend:model`` behind each served answer, keyed by item id.
+
+    The ledger records which backend and model wrote each ingested response. An answer
+    is credited to every ingested response of the client's store that holds the item
+    with that same answer: one name, or several joined with ``+`` when two backends
+    gave identical answers, or ``unknown`` when no request file holds the item.
+    """
+    wanted = {
+        client.item_key(purpose, prompt_version, instructions, schema, item): str(item["id"])
+        for item in items
+    }
+    names: dict[str, set[str]] = {}
+    for h, row in sorted(client.ledger_rows().items()):
+        request_path = client.store / "requests" / f"{h}.json"
+        response_path = client.store / "responses" / f"{h}.json"
+        if row.get("purpose") != purpose or not request_path.exists():
+            continue
+        if not response_path.exists():
+            continue
+        request = json.loads(request_path.read_text())
+        given = json.loads(response_path.read_text()).get("items", {})
+        for item in request.get("items", []):
+            key = client.item_key(
+                request["purpose"],
+                request["prompt_version"],
+                request["instructions"],
+                request.get("response_schema", {}),
+                item,
+            )
+            item_id = wanted.get(key)
+            if item_id is not None and given.get(str(item["id"])) == answers.get(item_id):
+                names.setdefault(item_id, set()).add(f"{row.get('backend')}:{row.get('model')}")
+    return {i: "+".join(sorted(names.get(i, {"unknown"}))) for i in wanted.values()}
+
+
 @dataclass
 class ModelReviewer:
-    """Second, independent validator: a model review of the variant against the task text."""
+    """Second, independent validator: a model review of the variant against the task text.
+
+    Each validation is named after the backend and model that answered it, as the
+    ledger records them (``model:<backend>:<model>/review/v1``), so per-variant rows
+    say who reviewed them.
+    """
 
     client: ModelClient
-    model_label: str = "claude-subagent"
     batch_size: int = 25
 
     @property
     def name(self) -> str:
-        """Validator name recorded on each validation."""
-        return f"model:{self.model_label}/{REVIEW_PROMPT_VERSION}"
+        """Validator name of the placeholder for a variant that no review answered."""
+        return review_validator("unanswered")
 
     def item(self, task: Task, variant: Variant) -> dict[str, Any]:
         """The request item for one variant (no operator, label, witness, or grader).
@@ -211,16 +264,17 @@ class ModelReviewer:
             "enums": {"verdict": ["violating", "preserving", "unsure"]},
         }
         out: dict[str, Validation] = {}
-        responses = self.client.batch_items(
-            "review", REVIEW_PROMPT_VERSION, REVIEW_INSTRUCTIONS, schema, items, self.batch_size
-        )
+        prompt = ("review", REVIEW_PROMPT_VERSION, REVIEW_INSTRUCTIONS)
+        responses = self.client.batch_items(*prompt, schema, items, self.batch_size)
+        served = answered_by(self.client, *prompt, schema, items, responses)
         for vid, r in responses.items():
             verdict = r.get("verdict")
             kind = VariantKind(verdict) if verdict in ("violating", "preserving") else None
             reason = str(r.get("reason", ""))
             if r.get("requirement"):
                 reason = f"{r['requirement']}: {reason}"
-            out[vid] = Validation(self.name, kind, reason[:300])
+            validator = review_validator(served.get(vid, "unknown"))
+            out[vid] = Validation(validator, kind, reason[:300])
         return out
 
 
