@@ -55,6 +55,8 @@ The cloud build container was reclaimed between 2026-11-13 and 2026-11-25, takin
 
 5. **Third-party disclosure history (D43, D44).** HEAD's public HumanEval rows now carry keyed ids and no operator names, so they no longer expose any variant. The earlier rows, in history since 12ea1da, identify their tasks and let anyone regenerate the classical variants the graders accepted (evidence in `private/disclosure/2026-11-12-humaneval-ids.md`); model-proposed variants and witnesses were never exposed. Withdrawing the earlier rows needs a history rewrite, which only you can authorize.
 
+6. **Repository settings for public visitors** (Claude must not change settings). Private vulnerability reporting is off (`gh api repos/raj200501/graderproof/private-vulnerability-reporting` returns `"enabled": false`), and SECURITY.md's main route depends on it: enable it under Settings, Code security. Optionally set the About description to the pyproject description, the website to `docs/REPORT.md`, and topics such as agent-evaluation, benchmarks, mutation-testing, metamorphic-testing, reward-hacking, and rl-environments.
+
 ## Changed this turn
 
 - Sandbox hardening (SEC-3, D48): on a root host the bubblewrap child runs as an unprivileged user. Every home directory, `/root`, and `/run` are hidden besides `private/`, and mount-point parents inside the sandbox's tmpfs are created with mode 0755, so the host's permissions never change. Tests cover both command lines, the path selection, and a live check that a root-only file outside the workspace is unreadable while the workspace stays writable. `make ci` passes with 745 tests and the demo matches its golden output.
