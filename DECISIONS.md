@@ -411,3 +411,21 @@ The changes:
 The E0 figure stays on the first screen. Every number is a registered claim, and no claim, gate, or check is weakened.
 
 The audit also suggested reporting the HumanEval false-accept hypothesis as already supported, because Holm's step-down rejects any hypothesis whose p-value is at most alpha / 3, whatever the other two benchmarks show. That needs a banked p-value, which artifacts/e1/tables.json does not have, so it waits for a later change. Until then the documents say the formal test runs once all three benchmarks finish, and give the interval.
+
+## D68 (2026-12-23) The macOS demo runs when started by hand, not on every push
+
+Two CI runs on 2026-12-23, for commits 052b3ec and 6e56937 on the session branch, were marked failed and sent Raj failure emails, although every Linux job in them passed. In both, GitHub found no hosted macOS runner for the `demo-macos` job within its 15 minutes ("The job was not acquired by Runner of type hosted even after multiple attempts"; GitHub's notice on the job cites capacity constraints on macOS arm64 runners). A job that never starts fails its run whatever `continue-on-error` says, so the job's informational setting did not protect the run. Raj asked for no more failure emails from this repository.
+
+The macOS demo therefore moves to its own workflow, `.github/workflows/demo-macos.yml`, which runs only when started by hand (Actions, demo-macos, Run workflow). Its steps are unchanged. It drops `continue-on-error`, so a manual run that fails shows as failed. The macOS fixes stay: `make demo` still selects the macOS golden output on macOS (D66), a test still keeps the two golden files in step, and the macOS job passed in both runs for b23486a, the last commit before this change. The push-triggered `ci` workflow keeps its Linux jobs (`ci` on Python 3.11 and 3.12, and `integrity`), so G3 and every check CI runs on Linux are unchanged. A test now fails if any workflow triggered by a push or a pull request needs a macOS runner.
+
+## D69 (2026-12-23) CI pinned to what it last passed with
+
+After D68, a read-only audit looked for anything else that could fail a future push-triggered run with no code change: date-dependent checks, flaky or environment-dependent tests, and GitHub Actions changes. A second agent tried to refute each finding. Every CI command was also run with the clock one and three years ahead. With libfaketime, all passed three years ahead; one year ahead, sandbox launches failed with EINVAL, as they also did at a zero offset, so libfaketime causes that. With the test process's clock shifted by time-machine, the full suite gave the same result as today at both offsets. No date-dependent failure was found. The audit did find these things that move under the workflow, and each now stays where CI last passed:
+
+- The runner image. `ubuntu-latest` moved to Ubuntu 26.04 in November 2026 and will move again. Python 3.11 builds may not exist for the next image, and `UV_PYTHON_DOWNLOADS: never` leaves no fallback. Both Linux jobs now name `ubuntu-26.04`, the image they pass on today, until GitHub announces its deprecation.
+- uv. setup-uv installed the newest uv on every run (0.14.0 today), so a new uv release could change how `uv sync --locked` reads the lockfile. CI now asks for uv 0.14.0. Local work may use another version, which is why the pin is not `required-version` in pyproject.toml.
+- The time limit. The `ci` jobs took up to six of their ten minutes on 2026-12-23. The limit is now 20 minutes. It only bounds a hang; every check still runs.
+- The license classifier. PEP 639 deprecates license classifiers once `license` holds an SPDX expression, and the build backend checks every classifier against the current trove-classifiers list. The redundant `License :: OSI Approved :: MIT License` classifier is removed; `license = "MIT"` and `license-files` still declare the license.
+- Test repositories. The review tests build a git repository and expect 40-hex commit ids, which a SHA-256 default (planned for Git 3.0) would change. They now create it with `--object-format=sha1`, the format GitHub serves; tools/review.py is unchanged.
+
+Tests check that no push-triggered job names a moving `-latest` image, that every setup-uv step pins a uv version, and that pyproject.toml carries no license classifier.

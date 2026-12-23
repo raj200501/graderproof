@@ -1,0 +1,32 @@
+name: demo-macos
+
+# The offline demo on macOS, compared with its macOS golden output (DECISIONS.md D66).
+# It runs only when started by hand (Actions, demo-macos, Run workflow), never on a push:
+# GitHub sometimes finds no hosted macOS runner, and a job that never starts marks its
+# run failed whatever continue-on-error says (DECISIONS.md D68).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  demo-macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      UV_PYTHON: "3.12"
+      UV_PYTHON_PREFERENCE: only-system
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0" # pinned (D69)
+      - name: Setup
+        run: make setup
+      - name: Offline demo
+        run: make demo

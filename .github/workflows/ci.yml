@@ -3,7 +3,8 @@ name: ci
 # Runs on pushes to every branch, on pull requests, and on manual runs, never on a
 # schedule. The repository is public, so GitHub-hosted runners cost nothing; the
 # private-repo minutes limit behind the old main-only rule (DECISIONS.md D21) no longer
-# applies. `make ci` is still run locally and must pass before every push.
+# applies. `make ci` is still run locally and must pass before every push. The macOS
+# demo has its own workflow, started by hand (demo-macos.yml, DECISIONS.md D68).
 on:
   push:
     branches: ["**"]
@@ -19,8 +20,8 @@ concurrency:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-26.04 # pinned, not -latest (D69)
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +40,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0" # pinned (D69)
       - name: Setup
         run: make setup
       - name: Lint, typecheck, test, offline demo
@@ -51,7 +54,7 @@ jobs:
   # data, citations are verified, cash is $0 within the caps, and the headline numbers
   # recompute from the banked rows.
   integrity:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04 # pinned, not -latest (D69)
     timeout-minutes: 10
     env:
       UV_PYTHON: "3.12"
@@ -66,6 +69,8 @@ jobs:
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0" # pinned (D69)
       - name: Setup
         run: make setup
       - name: Every result number traces to an artifact
@@ -82,24 +87,3 @@ jobs:
         run: uv run --frozen python tools/e1_tables.py --check
       - name: Headline numbers recompute from banked rows
         run: make verify
-
-  # Informational: does the offline demo work on macOS? Its result does not fail the
-  # workflow (continue-on-error) until the question is settled (PR-05).
-  demo-macos:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    continue-on-error: true
-    env:
-      UV_PYTHON: "3.12"
-      UV_PYTHON_PREFERENCE: only-system
-      UV_PYTHON_DOWNLOADS: never
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@v6
-      - name: Setup
-        run: make setup
-      - name: Offline demo
-        run: make demo

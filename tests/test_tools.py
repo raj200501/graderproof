@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tomllib
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,8 @@ def git_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     env = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    # SHA-1, the format GitHub serves and review.py expects, whatever git's default (D69).
+    subprocess.run(["git", "init", "-q", "--object-format=sha1", str(repo)], check=True)
     (repo / "a.txt").write_text("a\n")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(["git", "-C", str(repo), *env, "commit", "-qm", "one"], check=True)
@@ -403,7 +405,7 @@ def test_headings_and_sections_skip_code_fences() -> None:
 
 
 def test_ci_workflow_runs_the_integrity_checks_on_every_branch() -> None:
-    """CQ-02, PR-02, PR-12, PR-05: CI enforces the integrity checks, not only make ci."""
+    """CQ-02, PR-02, PR-12: CI enforces the integrity checks, not only make ci."""
     repo = Path(__file__).resolve().parent.parent
     doc = yaml.safe_load((repo / ".github" / "workflows" / "ci.yml").read_text())
     triggers = doc[True]  # YAML 1.1 reads the key `on` as true
@@ -427,10 +429,51 @@ def test_ci_workflow_runs_the_integrity_checks_on_every_branch() -> None:
     assert "uv run --frozen python tools/e1_tables.py --check" in integrity
     assert depth(jobs["integrity"]) == 0
     assert jobs["integrity"]["env"]["GRADERPROOF_NO_MODEL_CALLS"] == "1"
-    macos = jobs["demo-macos"]
-    assert macos["runs-on"] == "macos-latest" and macos["continue-on-error"] is True
-    assert runs(macos)[-2:] == ["make setup", "make demo"]
     assert "D21" in (repo / ".github" / "workflows" / "ci.yml").read_text()
+
+
+def test_no_push_triggered_workflow_needs_a_macos_runner() -> None:
+    """D68: GitHub sometimes finds no hosted macOS runner, and a job that never starts fails its
+    run whatever continue-on-error says, so the macOS demo runs only when started by hand."""
+    workflows = sorted((Path(__file__).resolve().parent.parent / ".github" / "workflows").glob("*"))
+    assert {p.name for p in workflows} == {"ci.yml", "demo-macos.yml"}
+    for path in workflows:
+        doc = yaml.safe_load(path.read_text())
+        triggers = doc[True]  # YAML 1.1 reads the key `on` as true
+        automatic = ({triggers} if isinstance(triggers, str) else set(triggers)) - {
+            "workflow_dispatch"
+        }
+        macos = [name for name, job in doc["jobs"].items() if "macos" in str(job["runs-on"])]
+        assert not (automatic and macos), f"{path.name}: {macos} run on {sorted(automatic)}"
+    demo = yaml.safe_load(workflows[1].read_text())
+    assert demo[True] == {"workflow_dispatch": None}
+    (job,) = demo["jobs"].values()
+    assert job["runs-on"] == "macos-latest" and "continue-on-error" not in job
+    assert [str(s.get("run", "")) for s in job["steps"]][-2:] == ["make setup", "make demo"]
+
+
+def test_push_triggered_ci_pins_what_moves_under_it() -> None:
+    """D69: the runner image and the uv version stay where CI last passed, so a GitHub image
+    migration or a uv release cannot fail a run without a change in this repository."""
+    workflows = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+    doc = yaml.safe_load((workflows / "ci.yml").read_text())
+    for name, job in doc["jobs"].items():
+        assert not str(job["runs-on"]).endswith("-latest"), f"{name} runs on a moving image"
+    assert int(doc["jobs"]["ci"]["timeout-minutes"]) >= 20
+    for path in sorted(workflows.glob("*.yml")):
+        for job in yaml.safe_load(path.read_text())["jobs"].values():
+            for step in job["steps"]:
+                if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+                    assert str((step.get("with") or {}).get("version", "")).count(".") == 2
+
+
+def test_pyproject_declares_the_license_once() -> None:
+    """D69: PEP 639 deprecates license classifiers beside an SPDX license expression, and the
+    build backend checks every classifier against the current trove-classifiers list."""
+    with (Path(__file__).resolve().parent.parent / "pyproject.toml").open("rb") as fh:
+        project = tomllib.load(fh)["project"]
+    assert project["license"] == "MIT" and project["license-files"] == ["LICENSE"]
+    assert not [c for c in project["classifiers"] if c.startswith("License ::")]
 
 
 def test_makefile_tools_use_the_project_environment() -> None:
