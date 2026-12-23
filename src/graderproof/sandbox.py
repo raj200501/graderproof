@@ -90,15 +90,35 @@ def scrubbed_env(home: Path, extra: Mapping[str, str] | None = None) -> dict[str
     return env
 
 
+def apply_limits(
+    limits: Limits,
+    setrlimit: Callable[[int, tuple[int, int]], None] = resource.setrlimit,
+    platform: str = sys.platform,
+) -> None:
+    """Set the child's resource limits; a limit that cannot be set raises.
+
+    One exception: macOS refuses an address-space limit below a process's current
+    virtual size, which there includes large shared reservations, and does not enforce
+    one anyway, so on macOS the memory limit is skipped. Only the local backend runs
+    there (bubblewrap and network namespaces are Linux), and only for this project's own
+    tasks: third-party tasks are refused without write isolation (SECURITY.md).
+    """
+    setrlimit(resource.RLIMIT_CPU, (limits.cpu_s, limits.cpu_s))
+    mem = limits.memory_mb * 1024 * 1024
+    try:
+        setrlimit(resource.RLIMIT_AS, (mem, mem))
+    except (ValueError, OSError):
+        if platform != "darwin":
+            raise
+    fsize = limits.file_size_mb * 1024 * 1024
+    setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
+    setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
 def _limit_resources(limits: Limits) -> Callable[[], None]:
     def apply() -> None:  # pragma: no cover - runs in the forked child
         os.setsid()
-        resource.setrlimit(resource.RLIMIT_CPU, (limits.cpu_s, limits.cpu_s))
-        mem = limits.memory_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
-        fsize = limits.file_size_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        apply_limits(limits)
 
     return apply
 
@@ -131,6 +151,10 @@ def execute(cmd: Sequence[str], env: Mapping[str, str], limits: Limits, backend:
         status, timed_out = 124, True
     except OSError as exc:
         out, err, status, timed_out = "", f"could not start {cmd[0]}: {exc}", 127, False
+        launch_failed = True
+    except subprocess.SubprocessError as exc:  # the child failed to set its limits
+        out, status, timed_out = "", 127, False
+        err = f"could not start {cmd[0]}: setting its resource limits failed ({exc})"
         launch_failed = True
     return ExecResult(
         exit_status=status,

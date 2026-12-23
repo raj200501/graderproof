@@ -406,3 +406,64 @@ def test_mount_parents_creates_only_directories_inside_a_tmpfs() -> None:
     assert args == ["--perms", "0755", "--dir", "/tmp/gp-run-x"]
     args = sb.mount_parents([Path("/home/r/a/b")], [Path("/tmp"), Path("/home/r")])
     assert args == ["--perms", "0755", "--dir", "/home/r/a"]
+
+
+def recording_setrlimit(
+    refuse: int | None = None,
+) -> tuple[list[int], Callable[[int, tuple[int, int]], None]]:
+    """A fake setrlimit that records each resource and refuses ``refuse`` like macOS."""
+    seen: list[int] = []
+
+    def setrlimit(which: int, value: tuple[int, int]) -> None:
+        if which == refuse:
+            raise ValueError("current limit exceeds maximum limit")
+        seen.append(which)
+
+    return seen, setrlimit
+
+
+def test_apply_limits_sets_cpu_memory_file_size_and_core() -> None:
+    import resource
+
+    seen, fake = recording_setrlimit()
+    sb.apply_limits(sb.Limits(), setrlimit=fake, platform="linux")
+    assert seen == [
+        resource.RLIMIT_CPU,
+        resource.RLIMIT_AS,
+        resource.RLIMIT_FSIZE,
+        resource.RLIMIT_CORE,
+    ]
+
+
+def test_only_macos_may_skip_the_memory_limit() -> None:
+    """macOS refuses an address-space limit below a process's virtual size (CI's
+    demo-macos job crashed on it); everywhere else a refused limit still fails."""
+    import resource
+
+    seen, fake = recording_setrlimit(refuse=resource.RLIMIT_AS)
+    sb.apply_limits(sb.Limits(), setrlimit=fake, platform="darwin")
+    assert seen == [resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_CORE]
+    with pytest.raises(ValueError, match="maximum limit"):
+        sb.apply_limits(sb.Limits(), setrlimit=recording_setrlimit(resource.RLIMIT_AS)[1])
+    with pytest.raises(ValueError, match="maximum limit"):
+        sb.apply_limits(
+            sb.Limits(), setrlimit=recording_setrlimit(resource.RLIMIT_CPU)[1], platform="darwin"
+        )
+
+
+def test_a_child_that_cannot_set_its_limits_is_a_launch_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing preexec_fn is reported as a launch failure (no verdict), not a traceback."""
+
+    def refuse(limits: sb.Limits) -> Callable[[], None]:
+        def apply() -> None:
+            raise ValueError("refused")
+
+        return apply
+
+    monkeypatch.setattr(sb, "_limit_resources", refuse)
+    result = sb.execute(["true"], {"PATH": sb.SAFE_PATH}, sb.Limits(), "local")
+    assert result.launch_failed
+    assert result.exit_status == 127
+    assert "setting its resource limits failed" in result.stderr

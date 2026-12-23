@@ -22,7 +22,7 @@ Every backend runs the child with a scrubbed environment (no tokens, API keys, S
 
 - Under bubblewrap the rest of the host stays visible read-only, so world-readable files outside the hidden directories can be read by sandboxed code. Run audits of untrusted graders in a disposable VM or container, as an unprivileged user, and keep secrets out of world-readable files.
 - HumanEval's `reliability_guard()` is not a security boundary, as upstream says; isolation rests on bubblewrap.
-- On macOS and other hosts without bubblewrap, graderproof can run its own demo tasks but refuses third-party tasks.
+- On macOS and other hosts without bubblewrap, graderproof can run its own demo tasks but refuses third-party tasks. On macOS the local backend sets no memory limit, because macOS refuses one ([D65](DECISIONS.md#d65-2026-12-23-the-local-backend-on-macos-sets-no-memory-limit)).
 
 ## Grader weaknesses found by graderproof
 
