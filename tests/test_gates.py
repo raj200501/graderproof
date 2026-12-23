@@ -234,6 +234,17 @@ def clean() -> dict[str, Any]:
     return {"planted": False, "slice": "clean", "weakness_type": None, "direction": None}
 
 
+def miss_section(tid: str, direction: str, weakness: str = "loose-check") -> str:
+    """A docs/E0_MISSES.md section that explains one miss (G5, review 2d87aaa N11)."""
+    why = (
+        "The grader checks less than the task text requires, and no operator produced a "
+        "variant that exercises the gap, so the planted weakness raised no flag in its "
+        "planted direction. An operator that makes the missing change would expose it, "
+        "and its requirement already states what the grader skips."
+    )
+    return f"\n### {tid} ({weakness}, {direction})\n\n{why}\n"
+
+
 def e0_case() -> E0Case:
     """64 counted tasks (32 planted, 32 clean) and 2 extra-slice tasks.
 
@@ -267,7 +278,7 @@ def e0_case() -> E0Case:
     }
     # adjudicated blind to labels; a detection, so unused
     rulings["pa00"] = ruling((e0_vid("pa00", 2), "validates"))
-    misses = "# E0 misses\n\n- pa26: flaky reference.\n- pa27: no variant broke it.\n"
+    misses = "# E0 misses\n" + miss_section("pa26", "accept") + miss_section("pa27", "accept")
     return E0Case(labels, flags, rulings, misses)
 
 
@@ -1026,7 +1037,7 @@ def test_g5_recomputes_recall_without_per_row_fields(tmp_path: Path) -> None:
     """Old e0.py rule (rejected reference credited as a reject detection) is caught."""
     case = e0_case()
     case.flags["pr03"] = ("stable_fail", False, False)
-    case.misses += "- pr03: reference rejected.\n"
+    case.misses += miss_section("pr03", "reject")
     old_rule = [
         Want(
             w.id,
@@ -1097,7 +1108,7 @@ def test_g5_fails_below_the_recall_threshold(tmp_path: Path) -> None:
     case = e0_case()
     for i in range(20, 26):
         case.flags[f"pa{i:02d}"] = ("stable_pass", False, False)
-    case.misses += "".join(f"- pa{i:02d}: missed.\n" for i in range(20, 26))
+    case.misses += "".join(miss_section(f"pa{i:02d}", "accept") for i in range(20, 26))
     r = g5(tmp_path, e0_phases(case))
     assert not r.ok
     assert r.evidence.startswith("recall 0.750 [")
@@ -1151,16 +1162,24 @@ def test_g5_compares_stated_estimates(
 
 def test_g5_needs_every_miss_explained(tmp_path: Path) -> None:
     case = e0_case()
-    case.misses = "# E0 misses\n\n- pa26: flaky reference.\n"
+    case.misses = "# E0 misses\n" + miss_section("pa26", "accept")
     r = g5(tmp_path, e0_phases(case))
     assert not r.ok
-    assert "misses not in docs/E0_MISSES.md: ['pa27']" in r.evidence
+    assert (
+        "misses without an explained section in docs/E0_MISSES.md (a '### <id> "
+        "(<type>, <direction>)' heading and at least 40 words): ['pa27']" in r.evidence
+    )
 
 
 def test_g5_matches_miss_ids_as_whole_tokens(tmp_path: Path) -> None:
     """Review B1: miss 't1' is not explained by 't10'."""
     case = e0_case()
-    case.misses = "# E0 misses\n\n- pa26: flaky reference.\n- pa270 and pa27-b are other tasks.\n"
+    case.misses = (
+        "# E0 misses\n"
+        + miss_section("pa26", "accept")
+        + miss_section("pa270", "accept")
+        + "\n- pa27-b and pa27 are named here, which is not a section of their own.\n"
+    )
     r = g5(tmp_path, e0_phases(case))
     assert not r.ok
     assert "['pa27']" in r.evidence
@@ -3007,3 +3026,79 @@ def test_g14_reviewer_n6_fails_when_a_summary_records_evidence_outside_private(
     assert not r.ok
     assert rel in r.evidence
     assert shown in r.evidence
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "artifacts/model_calls/tau2-0003/requests/" + "a" * 64 + ".json",
+        "artifacts/model_calls/bfcl/responses/" + "b" * 64 + ".json",
+        "artifacts/model_calls/humaneval-0003/requests/MANIFEST.json",  # only at the top
+        "artifacts/model_calls/notes.json",  # not inside any store
+        "artifacts/model_calls/e0-copy/requests/" + "c" * 64 + ".json",  # not a listed store
+    ],
+    ids=["request", "response", "nested-manifest", "loose-file", "unlisted-store"],
+)
+def test_g14_reviewer_n2_fails_on_tracked_third_party_model_calls(tmp_path: Path, rel: str) -> None:
+    """Review 2d87aaa N2: a third-party model store under artifacts/model_calls/ may track
+    only its MANIFEST.json (D35); its requests and responses stay under private/."""
+    files = g14_files()
+    files[rel] = dump({"schema": "graderproof.request/1", "items": []})
+    r = g14(tmp_path, files)
+    assert not r.ok
+    assert (
+        "model requests or responses tracked in a third-party store under "
+        f"artifacts/model_calls/ (only its MANIFEST.json belongs there, D35): ['{rel}'] "
+        "(1 files)" in r.evidence
+    )
+
+
+def test_g14_allows_manifests_and_the_toybench_stores() -> None:
+    allowed = [
+        "artifacts/model_calls/tau2-0003/MANIFEST.json",
+        "artifacts/model_calls/bfcl/MANIFEST.json",
+        "artifacts/model_calls/e0/requests/" + "a" * 64 + ".json",
+        "artifacts/model_calls/e4-toybench/responses/" + "b" * 64 + ".json",
+        "artifacts/e0/summary.json",
+    ]
+    assert not any(sc.third_party_store_file(rel) for rel in allowed)
+    assert sc.third_party_store_file("artifacts/model_calls/tau2/requests/x.json")
+
+
+def test_g14_the_tracked_model_stores_pass() -> None:
+    """Every store tracked in this repository is a toybench store or holds a manifest only."""
+    rc, out = sc.git(TOOLS.parent, "ls-files", "-z", "--", "artifacts/model_calls")
+    assert rc == 0 and out
+    stray = [rel for rel in out.split("\0") if rel and sc.third_party_store_file(rel)]
+    assert stray == []
+
+
+@pytest.mark.parametrize(
+    ("section", "why"),
+    [
+        (miss_section("pa27", "reject"), "wrong direction"),
+        (miss_section("pa27", "accept", "timing"), "wrong weakness type"),
+        ("\n### pa27 (loose-check, accept)\n\nNo variant broke it.\n", "too short"),
+        ("\n## pa27 (loose-check, accept)\n\n" + "word " * 50 + "\n", "not a level-3 section"),
+    ],
+)
+def test_g5_reviewer_n11_needs_a_real_section_per_miss(
+    tmp_path: Path, section: str, why: str
+) -> None:
+    """Review 2d87aaa N11: naming a miss is not explaining it. Each counted miss needs its
+    own '### <id> (<type>, <direction>)' section, matching its label, of at least 40 words."""
+    case = e0_case()
+    case.misses = "# E0 misses\n" + miss_section("pa26", "accept") + section
+    r = g5(tmp_path, e0_phases(case))
+    assert not r.ok, why
+    assert "['pa27']" in r.evidence
+
+
+def test_g5_the_committed_misses_each_have_a_section() -> None:
+    root = TOOLS.parent
+    doc = (root / "docs" / "E0_MISSES.md").read_text(encoding="utf-8")
+    labels = json.loads((root / "toybench" / "labels.json").read_text(encoding="utf-8"))["tasks"]
+    results = json.loads((root / "artifacts" / "e0" / "results.json").read_text(encoding="utf-8"))
+    missed = [m if isinstance(m, str) else m["task"] for m in results["misses"]]
+    assert missed, "E0 has counted misses"
+    assert [m for m in missed if not sc.miss_explained(doc, m, labels[m])] == []

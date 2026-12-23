@@ -97,7 +97,9 @@ Artifact contracts (later iterations may tighten them, never loosen):
   weakness (brief section 5). Recall = detected / planted; precision = detected /
   (detected + false positives), where a false positive is flagged, not detected, and
   not adjudicated real; ``n`` = the number of counted tasks. Every counted miss
-  (planted, not detected) appears in ``docs/E0_MISSES.md`` as a whole token.
+  (planted, not detected) has its own section in ``docs/E0_MISSES.md``: a heading
+  ``### <id> (<weakness_type>, <direction>)`` matching its label, followed by at least
+  :data:`MISS_MIN_WORDS` words before the next heading (review 2d87aaa N11).
 * Audits (G7) ``artifacts/audit/<benchmark>/summary.json``: ``benchmark``,
   ``category``, ``confirmatory``, ``prereg``, ``substitute_for``, ``model_store``,
   ``n_tasks_population``, ``n_sampled``, ``sample_sha256``, ``bootstrap``,
@@ -165,7 +167,9 @@ Artifact contracts (later iterations may tighten them, never loosen):
   present) records one inside ``private/``: a relative path starting with ``private/``,
   or an absolute one of the preregistered form ``<main>/private/evidence/...`` (prereg
   0002 and 0003; its last ``private`` segment is followed by ``evidence`` and by no
-  ``artifacts`` segment), never with ``..``.
+  ``artifacts`` segment), never with ``..``. Under ``artifacts/model_calls/``, only the
+  toybench stores (:data:`PUBLIC_MODEL_STORES`) track requests and responses; every
+  other store tracks only its own ``MANIFEST.json`` (D35, review 2d87aaa N2).
 * Review ``artifacts/review/latest.json`` (schema in tools/review.py).
 * Citations ``artifacts/citecheck.json`` (schema in .claude/agents/citation-checker.md).
 * Figures ``artifacts/figures/manifest.json``: ``[{path, sha256}]`` written by make report.
@@ -222,10 +226,15 @@ E0_LABELS_SHA256 = "toybench/labels.sha256"
 E0_TASKS = "toybench/tasks"
 E0_DIR = "artifacts/e0"
 E0_MODEL_STORE = "artifacts/model_calls/e0"
+# Model stores that may publish requests and responses: toybench's own (E0, and E4 on
+# toybench, D36). Every other store under artifacts/model_calls/ is a third-party store
+# and may hold only its MANIFEST.json (D35); a new public store must be added here.
+PUBLIC_MODEL_STORES = (E0_MODEL_STORE, "artifacts/model_calls/e4-toybench")
 E0_SUMMARY = "artifacts/e0/summary.json"
 E0_RESULTS = "artifacts/e0/results.json"
 E0_ADJUDICATION = "artifacts/e0/adjudication.json"
 E0_MISSES = "docs/E0_MISSES.md"
+MISS_MIN_WORDS = 40  # design parameter: each miss gets an explanation, not a mention (N11)
 E0_SLICES = ("in_list", "clean", "extra")
 E0_DIRECTIONS = ("accept", "reject")
 E0_ADJUDICATE_PURPOSE = "adjudicate"
@@ -551,6 +560,20 @@ def data_commits(repo: Path, dirs: Sequence[str]) -> list[str]:
 def not_after(repo: Path, anchor: str, commits: Iterable[str]) -> str | None:
     """The first of ``commits`` that ``anchor`` is not a proper ancestor of, or None."""
     return next((c for c in commits if not strictly_before(repo, anchor, c)), None)
+
+
+def miss_explained(doc: str, tid: str, label: Mapping[str, Any]) -> bool:
+    """``doc`` explains the miss ``tid`` in a section of its own (review 2d87aaa N11).
+
+    The section's heading is ``### <id> (<weakness_type>, <direction>)``, from the
+    committed label, and its text up to the next heading has at least
+    :data:`MISS_MIN_WORDS` words.
+    """
+    heading = f"### {tid} ({label.get('weakness_type')}, {label.get('direction')})"
+    pattern = re.compile(rf"^{re.escape(heading)}[ \t]*\n(.*?)(?=^#|\Z)", re.M | re.S)
+    return any(
+        len(re.findall(r"\b[\w'-]+\b", m.group(1))) >= MISS_MIN_WORDS for m in pattern.finditer(doc)
+    )
 
 
 def has_token(text: str, token: str) -> bool:
@@ -1699,13 +1722,18 @@ def g5_tool_validity(ctx: Ctx) -> Result:
     misses = [s.id for s in counted if s.planted and not s.detected]
     need((c / E0_MISSES).is_file(), f"{E0_MISSES} missing")
     doc = (c / E0_MISSES).read_text(encoding="utf-8")
-    unexplained = [m for m in misses if not has_token(doc, m)]
+    unexplained = [m for m in misses if not miss_explained(doc, m, labels[m])]
     ev = (
         f"recall {fmt(r_pt)} [{fmt(r_ci[0])}, {fmt(r_ci[1])}], precision {fmt(p_pt)} "
         f"[{fmt(p_ci[0])}, {fmt(p_ci[1])}], n={len(counted)}, {len(misses)} misses, "
         f"{sum(s.real for s in counted)} adjudicated real"
     )
-    need(not unexplained, f"{ev}; misses not in {E0_MISSES}: {unexplained[:3]}")
+    need(
+        not unexplained,
+        f"{ev}; misses without an explained section in {E0_MISSES} (a '### <id> "
+        f"(<type>, <direction>)' heading and at least {MISS_MIN_WORDS} words): "
+        f"{unexplained[:3]}",
+    )
     return Result(r_pt >= E0_MIN and p_pt >= E0_MIN, f"{ev} (min {E0_MIN})")
 
 
@@ -2743,6 +2771,21 @@ def summary_evidence_problem(rel: str, doc: Any) -> str:
     return f"{rel}: evidence directory {bad[0]!r} is not inside private/" if bad else ""
 
 
+def third_party_store_file(rel: str) -> bool:
+    """A tracked file under ``artifacts/model_calls/`` that only a public store may hold.
+
+    True for any file there outside :data:`PUBLIC_MODEL_STORES` except a store's own
+    ``artifacts/model_calls/<store>/MANIFEST.json``: a third-party store keeps its requests
+    and responses under ``private/`` and publishes only their hashes (D35).
+    """
+    parts = PurePosixPath(rel).parts
+    if parts[:2] != ("artifacts", "model_calls"):
+        return False
+    if len(parts) >= 3 and "/".join(parts[:3]) in PUBLIC_MODEL_STORES:
+        return False
+    return not (len(parts) == 4 and parts[3] == "MANIFEST.json")
+
+
 def third_party_evidence_problems(clone: Path) -> list[str]:
     """Task-level evidence of third-party benchmarks that git tracks under artifacts/ (N6).
 
@@ -2752,7 +2795,9 @@ def third_party_evidence_problems(clone: Path) -> list[str]:
     ``graderproof.evidence/...``) anywhere but there, or there but not the evidence of an
     E0 task (:func:`public_evidence`); a ``.json`` file that does not parse (it could be
     one); and a summary, at any depth, that records third-party evidence outside
-    ``private/`` (:func:`summary_evidence_problem`). Symbolic links are not followed.
+    ``private/`` (:func:`summary_evidence_problem`); and, under ``artifacts/model_calls/``,
+    any file outside :data:`PUBLIC_MODEL_STORES` other than a store's own
+    ``MANIFEST.json`` (:func:`third_party_store_file`). Symbolic links are not followed.
     """
     rc, out = git(clone, "ls-files", "-z", "--", "artifacts")
     if rc != 0:
@@ -2762,7 +2807,10 @@ def third_party_evidence_problems(clone: Path) -> list[str]:
     documents: list[str] = []
     unreadable: list[str] = []
     summaries: list[str] = []
+    stores: list[str] = []
     for rel in (p for p in out.split("\0") if p):
+        if third_party_store_file(rel):
+            stores.append(rel)
         names = [s.lower() for s in PurePosixPath(rel).parts[1:]]
         if any("private" in s for s in names) or (
             any("evidence" in s for s in names) and not rel.startswith(EVIDENCE_PUBLIC)
@@ -2791,6 +2839,11 @@ def third_party_evidence_problems(clone: Path) -> list[str]:
             documents,
         ),
         ("tracked JSON under artifacts/ that does not parse (it could be evidence)", unreadable),
+        (
+            "model requests or responses tracked in a third-party store under "
+            "artifacts/model_calls/ (only its MANIFEST.json belongs there, D35)",
+            stores,
+        ),
     )
     problems = [f"{what}: {rels[:2]} ({len(rels)} files)" for what, rels in found if rels]
     return problems + summaries
