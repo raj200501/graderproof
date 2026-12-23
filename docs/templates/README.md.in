@@ -107,18 +107,13 @@ E0 to E6 are the preregistered experiments, G1 to G14 the release gates in `tool
 
 ```mermaid
 flowchart TD
-    T["Task text and reference solution"] --> R["Requirements from the task text (model)"]
-    T --> V["Variants: break one requirement, or keep them all"]
-    R --> W["Code witness"]
-    V --> W
-    V --> M["Blind model review (never sees the grader)"]
-    W --> A{"Both agree on the label?"}
-    M --> A
-    A -->|no| Q["Excluded, queued for a human"]
-    A -->|yes| S["Grader runs in a sandbox, repeated"]
+    T["Task text and reference solution"] --> R["Requirements (model)"]
+    T --> V["Variants: break one requirement, or keep all"]
+    R --> X["Code witness and blind model review"]
+    V --> X
+    X -->|disagree| Q["Excluded, queued for a human"]
+    X -->|agree| S["Grader runs in a sandbox, repeated"]
     S --> F["False accepts and false rejects, each with its counterexample"]
-    F --> B["Task-clustered intervals"]
-    F --> P["Repairs, validated on fresh variants"]
 ```
 
 Model error can enter at requirement extraction and at the review; a variant counts only when the code witness and the model review agree, and the grader verdicts themselves are deterministic code.

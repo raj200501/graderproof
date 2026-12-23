@@ -2,6 +2,8 @@
 
 Assumptions, interpretations, substitutions, and deviations, each dated and written before acting on it (non-negotiable 10). Newest last. Written by the build agents as they worked, so entries also record the constraints of the build environment. Decision ids are stable and are cited by artifacts (for example `substitute_for.decision`).
 
+**Start here.** The decisions that bear on the results are listed, one line each, in [docs/REPORT.md, Appendix A](docs/REPORT.md#appendix-a-decisions-that-bear-on-the-results).
+
 ## D1 (2026-10-23) No push without ALLOW_PUSH
 
 `ALLOW_PUSH` is not set in this environment. The cloud harness designates a working branch, but docs/BUILD_BRIEF.md section 10.1 step 11 and non-negotiable 8 allow pushing only when `ALLOW_PUSH=1`. Commits stay local. Because this is an ephemeral cloud container, unpushed commits are lost if the container is reclaimed; this is listed under Needs Raj.
