@@ -9,11 +9,11 @@ Updated 2026-12-23. History lives in docs/LOG.md.
 
 ## Gates (from `python tools/ship_check.py --fast`; only a full run counts)
 
-Fast check on 2be22d4 (2026-12-23, the last code commit of this session): **9/14**. G5, G7, G8, G9, and G12 fail. GitHub Actions CI runs on every push on Linux, with everything that moves under it pinned (D69); the macOS demo runs when started by hand (D68).
+Fast check on 92f5698 (2026-12-23, the last code commit of this session): **9/14**. G5, G7, G8, G9, and G12 fail. GitHub Actions CI runs on every push on Linux, with everything that moves under it pinned (D69); the macOS demo runs when started by hand (D68).
 
 | Gate | State | Evidence or blocker |
 |---|---|---|
-| G1 Build and tests | PASS | 982 tests pass (8 skipped); core line coverage 99.3% over 30 files |
+| G1 Build and tests | PASS | 984 tests pass (8 skipped); core line coverage 99.3% over 30 files |
 | G2 Static quality | PASS | ruff, ruff format, mypy --strict clean; every ignore has a reason. It failed from e0992d9 to 7a1bec4 on a type-ignore without a reason, which `make ci` did not check; `make test` now runs G2's source scans (CORRECTIONS.md) |
 | G3 CI parity | PASS | ci.yml runs `make ci` on 3.11 and 3.12; parts pass |
 | G4 Offline demo | PASS | under `unshare -rn`, no ledger change, matches the golden output |
@@ -64,6 +64,7 @@ main carries everything from this session (fast-forwarded, never forced) and is 
 
 - CI failure emails stopped at their cause. Twice on 2026-12-23 GitHub found no macOS runner for the informational macOS job, which marked those runs failed although every Linux job passed. The macOS demo now runs when started by hand (D68).
 - Everything that moves under the push-triggered workflow is pinned to what CI last passed with: the runner image, uv, the actions, git's object format, and the build backend. The `ci` job has a longer time limit, and two tests no longer depend on git's default format or on a half-second timer (D69). No date-dependent check was found with the clock up to three years ahead. Details in docs/LOG.md (goal_turn 11).
+- For later pushes (D70): the exact binomial tails are correctly rounded, so both CI legs agree on every interval a new audit banks; `make preflight` runs every CI step locally; budget.toml warns about cap edits that would fail `make budget` for good.
 - main fast-forwarded to the session branch after CI passed there (never forced).
 
 ## Blocked
