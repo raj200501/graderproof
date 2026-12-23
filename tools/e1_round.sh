@@ -4,9 +4,13 @@
 # model requests into the benchmark's private store (D35) and pauses (exit 3) while any
 # request is unanswered. Kept in tools/ so that the procedure survives a lost runs/ (D47).
 # Usage: tools/e1_round.sh <tau2|bfcl|humaneval> <round-label>
+# Paths: the main checkout is the git repository holding this script, unless
+# GRADERPROOF_MAIN names another; the frozen worktree is <main checkout>-e1-0003 beside
+# it, unless GRADERPROOF_E1_WORKTREE names another.
 set -uo pipefail
-M=${GRADERPROOF_MAIN:-/home/user/graderproof}
-W=${GRADERPROOF_E1_WORKTREE:-/home/user/graderproof-e1-0003}
+M=${GRADERPROOF_MAIN:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)} ||
+  { echo "e1_round.sh: not in a git repository; set GRADERPROOF_MAIN" >&2; exit 2; }
+W=${GRADERPROOF_E1_WORKTREE:-$M-e1-0003}
 P=prereg/0003-e1e2-full-task-text.md
 b=$1; label=$2
 cd "$W" || exit 2

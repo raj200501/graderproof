@@ -4,9 +4,12 @@
 # so that the procedure survives a lost runs/ (D47).
 # Usage: tools/e1_worker_audit.sh <workers.tsv> <out.jsonl>   (tsv: agent, hash, store)
 # GRADERPROOF_TRANSCRIPTS names the directory holding the agent-<id>.jsonl transcripts.
+# The main checkout is the git repository holding this script, unless GRADERPROOF_MAIN
+# names another.
 set -euo pipefail
 TSV=$1; OUTF=$2
-M=${GRADERPROOF_MAIN:-/home/user/graderproof}
+M=${GRADERPROOF_MAIN:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)} ||
+  { echo "e1_worker_audit.sh: not in a git repository; set GRADERPROOF_MAIN" >&2; exit 2; }
 T=${GRADERPROOF_TRANSCRIPTS:?set GRADERPROOF_TRANSCRIPTS to the subagent transcript directory}
 : > "$OUTF"
 status=0
