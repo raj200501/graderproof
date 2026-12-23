@@ -10,7 +10,8 @@ It never prints the value of any environment variable, only whether a variable
 is set. It never calls a model. With `--apply-caps` it may lower (never raise)
 `local_model_max_params_b` in budget.toml to fit available RAM.
 
-Stdlib only, so it runs before `make setup`.
+Stdlib only, so it runs before `make setup`. It needs Python 3.11 or later (tomllib);
+an older python3 gets a one-line message saying so and exit status 1.
 """
 
 from __future__ import annotations
@@ -23,10 +24,17 @@ import re
 import shutil
 import subprocess
 import sys
-import tomllib
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 or older: make doctor runs the system python3 (D50)
+    sys.exit(
+        f"doctor: graderproof needs Python 3.11 or later, but {sys.executable or 'python3'} is "
+        f"Python {platform.python_version()}; try: make doctor SYSTEM_PY=python3.11"
+    )
 
 REPO = Path(__file__).resolve().parent.parent
 
