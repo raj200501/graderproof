@@ -12,11 +12,11 @@ RUN := $(UV) run --frozen
 PY ?= $(RUN) python
 SYSTEM_PY ?= python3
 
-.PHONY: help setup doctor test lint typecheck ci demo verify prereg-verify claimcheck \
+.PHONY: help setup doctor test lint typecheck ci demo verify replay-e0 prereg-verify claimcheck \
 	freshness citecheck secrets-scan budget review report reproduce ship-check
 
 help: ## list targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
 
 setup: ## create the dev environment from uv.lock
 	$(UV) sync --locked
@@ -42,6 +42,9 @@ demo: ## offline demo from recorded fixtures (output must equal tests/golden/dem
 
 verify: ## recompute the headline numbers from banked rows and compare (offline, seconds)
 	@GRADERPROOF_NO_MODEL_CALLS=1 $(PY) tools/verify.py
+
+replay-e0: ## replay the frozen E0 audit offline from its commit and compare (about 8 min)
+	tools/replay_e0.sh
 
 prereg-verify: ## preregistration chain and ordering
 	$(PY) tools/prereg.py verify
