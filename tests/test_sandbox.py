@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,132 @@ def test_missing_program_is_reported(tmp_path: Path) -> None:
     res = sb.execute(["/nonexistent/program"], {}, sb.Limits(), "test")
     assert res.exit_status == 127
     assert "could not start" in res.stderr
+    assert res.launch_failed
+
+
+def test_a_child_exit_127_is_not_a_launch_failure(tmp_path: Path) -> None:
+    res = sb.LocalSandbox().run(["sh", "-c", "echo gone >&2; exit 127"], tmp_path, [tmp_path])
+    assert res.exit_status == 127 and not res.launch_failed
+
+
+class MissingBwrap(sb.BwrapSandbox):
+    """bubblewrap whose binary does not exist, as on a host without it."""
+
+    def command(
+        self, argv: Sequence[str], cwd: Path, writable: Sequence[Path], readonly: Sequence[Path]
+    ) -> list[str]:
+        return ["/nonexistent/bwrap", *super().command(argv, cwd, writable, readonly)[1:]]
+
+
+def test_a_missing_sandbox_binary_is_a_launch_failure(tmp_path: Path) -> None:
+    res = MissingBwrap(hidden=[]).run(["true"], tmp_path, [tmp_path])
+    assert res.launch_failed and res.exit_status == 127
+    assert "could not start /nonexistent/bwrap" in res.stderr
+    assert "could not start /nonexistent/bwrap" in sb.launch_problem(MissingBwrap(hidden=[]))
+    assert sb.launch_problem(sb.LocalSandbox()) == ""
+    assert sb.launch_problem(Stuck()) == "timed out"
+    assert sb.launch_problem(Silent()) == "exit status 2"
+
+
+class Stuck:
+    """A sandbox whose every command times out."""
+
+    name: str = "stuck"
+    isolates_writes: bool = False
+
+    def run(
+        self,
+        argv: Sequence[str],
+        cwd: Path,
+        writable: Sequence[Path],
+        readonly: Sequence[Path] = (),
+        env: Mapping[str, str] | None = None,
+        limits: sb.Limits | None = None,
+    ) -> sb.ExecResult:
+        return sb.ExecResult(124, "", "", 30.0, True, self.name)
+
+
+class Silent(Stuck):
+    """A sandbox whose every command fails without a message."""
+
+    def run(
+        self,
+        argv: Sequence[str],
+        cwd: Path,
+        writable: Sequence[Path],
+        readonly: Sequence[Path] = (),
+        env: Mapping[str, str] | None = None,
+        limits: sb.Limits | None = None,
+    ) -> sb.ExecResult:
+        return sb.ExecResult(2, "", "\n", 0.0, False, self.name)
+
+
+def scripted_execute(
+    results: Sequence[sb.ExecResult], calls: list[list[str]]
+) -> Callable[[Sequence[str], Mapping[str, str], sb.Limits, str], sb.ExecResult]:
+    """A stand-in for sandbox.execute that returns ``results`` in order and logs commands."""
+
+    def run(
+        cmd: Sequence[str], env: Mapping[str, str], lim: sb.Limits, backend: str
+    ) -> sb.ExecResult:
+        calls.append(list(cmd))
+        return results[len(calls) - 1]
+
+    return run
+
+
+@pytest.mark.parametrize(("probe_status", "launch_failed"), [(1, True), (0, False)])
+def test_sandbox_tool_errors_are_confirmed_by_a_probe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, probe_status: int, launch_failed: bool
+) -> None:
+    for box, err in (
+        (sb.BwrapSandbox(hidden=[], drop_privileges=False), "bwrap: Can't mount proc: denied\n"),
+        (sb.UnshareSandbox(), "unshare: unshare failed: Operation not permitted\n"),
+    ):
+        calls: list[list[str]] = []
+        failed = sb.ExecResult(1, "", err, 0.0, False, box.name)
+        probe = sb.ExecResult(probe_status, "", "", 0.0, False, box.name)
+        monkeypatch.setattr(sb, "execute", scripted_execute([failed, probe], calls))
+        res = box.run(["python3", "solve.py"], tmp_path, [tmp_path])
+        assert res.launch_failed is launch_failed
+        assert res.exit_status == 1 and res.stderr == err
+        assert len(calls) == 2 and calls[1][-1] == "true" and "solve.py" not in calls[1]
+
+
+def test_ordinary_results_are_not_probed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    box = sb.BwrapSandbox(hidden=[], drop_privileges=False)
+    for result in (
+        sb.ExecResult(0, "ok", "", 0.0, False, "bwrap"),
+        sb.ExecResult(1, "", "AssertionError: wrong total\n", 0.0, False, "bwrap"),
+        sb.ExecResult(124, "", "bwrap: x\n", 0.0, True, "bwrap"),
+    ):
+        calls: list[list[str]] = []
+        monkeypatch.setattr(sb, "execute", scripted_execute([result], calls))
+        assert box.run(["true"], tmp_path, [tmp_path]) == result
+        assert len(calls) == 1
+
+
+@pytest.mark.skipif(not sb.bwrap_works(), reason="bubblewrap not usable here")
+def test_bwrap_setup_failure_and_lookalike_child_output(tmp_path: Path) -> None:
+    class BadBind(sb.BwrapSandbox):
+        def command(
+            self,
+            argv: Sequence[str],
+            cwd: Path,
+            writable: Sequence[Path],
+            readonly: Sequence[Path],
+        ) -> list[str]:
+            cmd = super().command(argv, cwd, writable, readonly)
+            i = cmd.index("--unshare-net")
+            return [*cmd[:i], "--ro-bind", "/nonexistent-gp-source", "/gp-x", *cmd[i:]]
+
+    res = BadBind(hidden=[]).run(["true"], tmp_path, [tmp_path])
+    assert res.launch_failed and "bwrap:" in res.stderr
+    assert "Can't find source path" in sb.launch_problem(BadBind(hidden=[]))
+    script = "echo 'bwrap: written by the child' >&2; exit 1"
+    child = sb.BwrapSandbox(hidden=[]).run(["sh", "-c", script], tmp_path, [tmp_path])
+    assert child.exit_status == 1 and not child.launch_failed
+    assert sb.launch_problem(sb.BwrapSandbox()) == ""
 
 
 def test_bwrap_command_shape(tmp_path: Path) -> None:
@@ -85,28 +212,17 @@ def test_unshare_has_no_network(tmp_path: Path) -> None:
     res = sb.UnshareSandbox().run(["python3", "-c", code], tmp_path, [tmp_path])
     assert res.exit_status != 0
     assert sb.UnshareSandbox().isolates_writes is False
+    script = "echo 'unshare: written by the child' >&2; exit 1"
+    child = sb.UnshareSandbox().run(["sh", "-c", script], tmp_path, [tmp_path])
+    assert child.exit_status == 1 and not child.launch_failed
+    assert sb.launch_problem(sb.UnshareSandbox()) == ""
 
 
-def test_docker_command_shape(tmp_path: Path) -> None:
-    cmd = sb.DockerSandbox(image="img:1").command(
-        ["true"], tmp_path, [tmp_path], sb.Limits(memory_mb=64)
-    )
-    assert cmd[:6] == ["docker", "run", "--rm", "--network", "none", "--memory"]
-    assert "img:1" in cmd and cmd[-1] == "true"
-    assert f"{tmp_path}:{tmp_path}" in cmd
-
-
-def test_docker_run_without_daemon_fails_cleanly(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        sb,
-        "execute",
-        lambda cmd, env, lim, backend: sb.ExecResult(1, "", cmd[0], 0.0, False, backend),
-    )
-    res = sb.DockerSandbox(image="img").run(["true"], tmp_path, [tmp_path])
-    assert res.stderr == "docker"
-    assert res.backend == "docker"
+def test_only_existing_backends_are_documented() -> None:
+    doc = sb.__doc__ or ""
+    assert not hasattr(sb, "DockerSandbox") and "docker" not in doc.lower()
+    for name in ("BwrapSandbox", "UnshareSandbox", "LocalSandbox", "launch_failed"):
+        assert name in doc
 
 
 def test_python_roots_include_package_source() -> None:
@@ -115,10 +231,20 @@ def test_python_roots_include_package_source() -> None:
 
 
 def test_best_sandbox_preference(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sb, "launch_problem", lambda box, limits=None: "")
     monkeypatch.setattr(sb, "bwrap_works", lambda: True)
     assert isinstance(sb.best_sandbox(), sb.BwrapSandbox)
     monkeypatch.setattr(sb, "bwrap_works", lambda: False)
     monkeypatch.setattr(sb, "unshare_works", lambda: True)
+    assert sb.best_sandbox() is None
+    assert isinstance(sb.best_sandbox(require_write_isolation=False), sb.UnshareSandbox)
+    # a backend whose binary starts but whose full command line fails is passed over
+    monkeypatch.setattr(sb, "bwrap_works", lambda: True)
+    monkeypatch.setattr(
+        sb,
+        "launch_problem",
+        lambda box, limits=None: "bwrap: no proc" if box.name == "bwrap" else "",
+    )
     assert sb.best_sandbox() is None
     assert isinstance(sb.best_sandbox(require_write_isolation=False), sb.UnshareSandbox)
 

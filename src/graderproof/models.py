@@ -12,8 +12,10 @@ Requests are batched, content-addressed, and file-based (DECISIONS.md D17):
    when its billing guard is clear) answers by writing
    ``<store>/responses/<hash>.json``.
 4. :meth:`ModelClient.ingest` validates the response, enforces the daily caps from
-   budget.toml (scaled by ``cap_share``), and appends a ledger line to
-   ``artifacts/usage/ledger.jsonl``. Only then can :meth:`batch` return it.
+   the budget file (budget.toml, scaled by ``cap_share``), and appends a ledger line to
+   the client's ledger (``artifacts/usage/ledger.jsonl`` for this project's banked
+   runs; the CLI defaults to the git-ignored ``runs/usage/ledger.jsonl``). Only then can
+   :meth:`batch` return it.
 
 ``total_cost_usd`` reported by any backend is logged as ``plan_equivalent_usd``;
 ``cash_usd`` is always 0.
@@ -43,7 +45,15 @@ CAP_NAMES = {
 
 
 class ModelCallBlockedError(RuntimeError):
-    """A model call was needed while model calls are disabled."""
+    """A model call was needed while model calls are disabled.
+
+    ``request_hash`` and ``purpose`` name the request that has no usable answer.
+    """
+
+    def __init__(self, message: str, request_hash: str = "", purpose: str = "") -> None:
+        super().__init__(message)
+        self.request_hash = request_hash
+        self.purpose = purpose
 
 
 class PendingResponseError(RuntimeError):
@@ -59,7 +69,8 @@ class PendingWorkError(RuntimeError):
     """One or more requests across batches await responses."""
 
     def __init__(self, hashes: Sequence[str]) -> None:
-        super().__init__(f"{len(hashes)} model requests pending")
+        noun = "request" if len(hashes) == 1 else "requests"
+        super().__init__(f"{len(hashes)} model {noun} pending")
         self.hashes = list(hashes)
 
 
@@ -83,9 +94,18 @@ def models_disabled(env: Mapping[str, str] | None = None) -> bool:
 
 
 def load_caps(budget_path: Path, env: Mapping[str, str] | None = None) -> dict[str, int]:
-    """Effective daily caps: budget.toml values times the lower of cap_share and CAP_SHARE."""
+    """Effective daily caps: budget.toml values times the lower of cap_share and CAP_SHARE.
+
+    Raises ValueError naming the file when it is not valid TOML or lacks a cap.
+    """
     with budget_path.open("rb") as fh:
-        caps = tomllib.load(fh)
+        try:
+            caps = tomllib.load(fh)
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(f"{budget_path}: not valid TOML: {exc}") from exc
+    missing = [name for name in CAP_NAMES.values() if name not in caps]
+    if missing:
+        raise ValueError(f"{budget_path}: missing {', '.join(missing)}")
     e = os.environ if env is None else env
     shares = [1.0]
     for raw in (caps.get("cap_share"), e.get("CAP_SHARE")):
@@ -179,8 +199,17 @@ class ModelClient:
             data = self._verified_response(h, rows)
             return {str(k): dict(v) for k, v in data["items"].items()}
         if self.disabled:
+            if response.exists():
+                why = (
+                    f"its response {response} is not ingested in {self.ledger} "
+                    "(run graderproof models ingest with this --store and --ledger)"
+                )
+            else:
+                why = f"no recorded response in {self.store / 'responses'}"
             raise ModelCallBlockedError(
-                f"model call {purpose}/{h[:12]} needed but model calls are disabled"
+                f"model call {purpose}/{h[:12]} needed but model calls are disabled; {why}",
+                request_hash=h,
+                purpose=purpose,
             )
         request = self.store / "requests" / f"{h}.json"
         if not request.exists():
