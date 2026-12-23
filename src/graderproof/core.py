@@ -42,7 +42,10 @@ class ValidationStatus(StrEnum):
     VALIDATED = "validated"
     """At least two distinct validators agree with the variant's label."""
     DISAGREED = "disagreed"
-    """Validators disagree; the variant goes to the review queue and is excluded."""
+    """Validators do not all agree: they give opposite labels, or at least one gives no
+    label (an unsure review, or a witness with no verdict). The variant is excluded and
+    goes to the review queue, whose rows say which case it is
+    (``graderproof.audit.queue_reason``)."""
     REJECTED = "rejected"
     """Validators agree the label is wrong (for example an equivalent mutant)."""
 
@@ -199,7 +202,12 @@ class Variant:
 
     @property
     def validation_status(self) -> ValidationStatus:
-        """Combine validations: needs two distinct validators that all agree."""
+        """Combine validations: needs two distinct validators that all agree.
+
+        The last verdict of each validator name counts. Once two validators have ruled,
+        a missing label (``None``) is never agreement: it gives DISAGREED, as opposite
+        labels do.
+        """
         by_validator: dict[str, VariantKind | None] = {}
         for v in self.validations:
             by_validator[v.validator] = v.verdict

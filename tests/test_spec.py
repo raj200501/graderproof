@@ -12,7 +12,6 @@ from graderproof.spec import (
     evaluate,
     holds,
     json_pointer,
-    load_requirements,
     normalize,
     parse_json,
     probe_key,
@@ -93,6 +92,23 @@ def test_trajectory_and_state_checks() -> None:
     assert not check(type="state_equals", pointer="/orders/B", equals=1)
 
 
+def test_call_args_that_are_not_an_object_never_match_required_args() -> None:
+    """A call whose args is a string or a list cannot match a spec that names args (CQ-06).
+
+    It used to raise AttributeError, which the witness validator swallowed. A spec that
+    names no args still matches on the tool alone, as before.
+    """
+    for args in ("A1", ["A1"], 7):
+        out = Outcome(trajectory=({"tool": "refund", "args": args},))
+        want = {"tool": "refund", "args": {"order": "A1"}}
+        assert not evaluate({"type": "trajectory_includes", **want}, out).passed
+        assert evaluate({"type": "trajectory_excludes", **want}, out).passed
+        first_then = {"type": "trajectory_before", "first": want, "then": {"tool": "refund"}}
+        assert not evaluate(first_then, out).passed
+        assert evaluate({"type": "trajectory_includes", "tool": "refund"}, out).passed
+        assert not evaluate({"type": "trajectory_excludes", "tool": "refund"}, out).passed
+
+
 def test_call_and_differential_checks() -> None:
     probe = {"function": "f", "args": [2], "kwargs": {}}
     key = probe_key(probe)
@@ -134,7 +150,6 @@ def test_requirement_round_trip_and_probes() -> None:
     assert probes_of([req, req]) == [probe]
     ok, results = holds(req, Outcome(probes={probe_key(probe): {"ok": True, "value": 2}}))
     assert ok and results[0].passed
-    assert load_requirements({"requirements": [req.to_dict()]}) == [req]
     with pytest.raises(ValueError):
         Requirement("R2", "x", ())
     with pytest.raises(ValueError):

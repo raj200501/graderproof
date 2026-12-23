@@ -4,29 +4,36 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
+import ship_check as sc
 
 from graderproof import demo
 from graderproof.adapters.toybench import ToybenchAdapter
 from graderproof.audit import (
     AuditConfig,
     Auditor,
+    content_key,
     context_for,
     dirty_paths,
+    duplicate_variants,
     git_sha,
     provenance,
     write_outputs,
     write_review_queue,
 )
-from graderproof.core import Determinism, Validation, Variant, VariantKind
+from graderproof.core import Determinism, Task, Validation, Variant, VariantKind
 from graderproof.models import ModelClient, PendingWorkError
 from graderproof.run import Runner
 from graderproof.sandbox import LocalSandbox
 from graderproof.score import TaskResult, VariantResult
 from graderproof.spec import Outcome
-from graderproof.validate import ModelReviewer, RequirementExtractor
+from graderproof.validate import WITNESS_VALIDATOR, ModelReviewer, RequirementExtractor
+from graderproof.variants.model import ModelProposer
 
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "examples" / "demo"
@@ -50,6 +57,16 @@ def auditor(tmp_path: Path, store: Path, disabled: bool = True) -> Auditor:
 def test_demo_matches_golden_without_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(demo, "demo_sandbox", LocalSandbox)
     assert demo.run_demo(DEMO, DEMO / "model_store", LEDGER, BUDGET) == GOLDEN.read_text()
+
+
+def g6_on(root: Path, rows: Sequence[Mapping[str, Any]]) -> sc.Result:
+    """Gate G6 on one audit directory holding ``rows`` as its variants.jsonl."""
+    path = root / "artifacts" / "audit" / "demo" / "variants.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+    ctx = sc.Ctx(origin=root, work=root / "work", fast=True)
+    ctx.clone = root
+    return sc.g6_validation_integrity(ctx)
 
 
 def test_audit_writes_public_and_evidence_outputs(tmp_path: Path) -> None:
@@ -79,6 +96,32 @@ def test_audit_writes_public_and_evidence_outputs(tmp_path: Path) -> None:
     assert all("files" not in v for v in variants)
     headline = [v for v in variants if v["counted_in_headline"]]
     assert headline and all(len(v["witness_sha256"]) == 64 for v in headline)
+    # NC-17: the review label names the backend and model the ledger records for the
+    # recorded demo answers, and G6 still finds two distinct validators per headline row
+    ledger = [json.loads(x) for x in LEDGER.read_text().splitlines() if x.strip()]
+    stems = {p.stem for p in (DEMO / "model_store" / "responses").glob("*.json")}
+    answered = {
+        f"model:{r['backend']}:{r['model']}/review/v1"
+        for r in ledger
+        if r["request"] in stems and r["purpose"] == "review"
+    }
+    names = {x["validator"] for v in variants for x in v["validations"]}
+    assert names == {WITNESS_VALIDATOR, *answered} and len(answered) == 1
+    assert g6_on(tmp_path / "g6", variants).ok
+    banked_form = [
+        {
+            **v,
+            "validations": [
+                {**x, "validator": "model:claude-subagent/review/v1"}
+                if x["validator"] != WITNESS_VALIDATOR
+                else x
+                for x in v["validations"]
+            ],
+        }
+        for v in headline[:3]
+    ]
+    mixed = g6_on(tmp_path / "g6-mixed", [*banked_form, *variants[3:]])
+    assert mixed.ok, mixed.evidence
     ev = json.loads(next((tmp_path / "ev").glob("*.json")).read_text())
     assert ev["schema"] == "graderproof.evidence/1" and ev["variants"][0]["files"]
     write_outputs(
@@ -153,6 +196,37 @@ def test_review_queue_lists_only_disagreements(tmp_path: Path) -> None:
     assert rows[1]["validations"][1] == {"validator": "model", "verdict": None, "evidence": ""}
 
 
+def test_review_queue_rows_say_why_a_variant_needs_a_human(tmp_path: Path) -> None:
+    """A row's reason separates real disagreement from missing evidence (CQ-17)."""
+    v, p = VariantKind.VIOLATING, VariantKind.PRESERVING
+    model = "model:test-backend:m/review/v1"
+
+    def ruled(kind: VariantKind, witness: Kind, review: Kind, n: int) -> VariantResult:
+        var = Variant("t", kind, f"op{n}", "", {"f": str(n)}, {"w": 1})
+        var = var.with_validation(Validation(WITNESS_VALIDATOR, witness))
+        return VariantResult(var.with_validation(Validation(model, review)), True, 1)
+
+    cases = [
+        (ruled(v, v, p, 0), "disagreement"),
+        (ruled(v, v, None, 1), "unsure"),  # the model reviewer gave no label
+        (ruled(p, None, None, 2), "unsure"),  # neither validator gave a label
+        (ruled(v, p, None, 3), "unsure"),
+        (ruled(v, None, v, 4), "no deterministic evidence"),  # only the witness gave none
+        (ruled(p, None, v, 5), "no deterministic evidence"),
+    ]
+    agreed = ruled(v, v, v, 6)
+    results = [
+        TaskResult("b:t", "h1", Determinism.STABLE_PASS, 3, 1, [*(c for c, _ in cases), agreed])
+    ]
+    path = tmp_path / "queue.jsonl"
+    assert write_review_queue(results, path) == len(cases)
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [(r["operator"], r["reason"]) for r in rows] == [
+        (c.variant.operator, why) for c, why in cases
+    ]
+    assert all(c.variant.validation_status.value == "disagreed" for c, _ in cases)
+
+
 def test_dirty_paths_reports_uncommitted_code(tmp_path: Path) -> None:
     assert dirty_paths(cwd=tmp_path) == ["<not a git checkout>"]
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
@@ -170,3 +244,54 @@ def test_dirty_paths_reports_uncommitted_code(tmp_path: Path) -> None:
     assert dirty_paths(cwd=tmp_path) == ["src/a.py", "src/new.py"]
     prov = provenance(AuditConfig(), {"x": 1})
     assert isinstance(prov["git_dirty"], bool) and len(prov["package_fingerprint"]) == 64
+
+
+@dataclass
+class CopyProposer(ModelProposer):
+    """A stub proposer: returns the given variants for each task, with no model call."""
+
+    copies: Mapping[str, Sequence[Variant]] = field(default_factory=dict)
+
+    def propose(self, pairs: Sequence[tuple[Task, Sequence[Any]]]) -> dict[str, list[Variant]]:
+        return {t.key: list(self.copies.get(t.key, [])) for t, _ in pairs}
+
+
+def test_a_proposal_identical_to_an_executed_variant_is_not_run_again(tmp_path: Path) -> None:
+    """CQ-05: a model proposal byte-identical to a classical mutant of the same kind used
+    to be executed, reviewed, and counted a second time under its own operator."""
+    task = next(t for t in ToybenchAdapter().load(DEMO) if t.id == "greeting")
+    aud = auditor(tmp_path, DEMO / "model_store")
+    _, (first,) = aud.run([task])
+    classical = next(v for v in first.variants if v.kind is VariantKind.VIOLATING)
+    copy = Variant(task.id, classical.kind, "model-violating", classical.diff, classical.files)
+    assert copy.id != classical.id and content_key(copy) == content_key(classical)
+    aud.proposer = CopyProposer(aud.reviewer.client, copies={task.key: [copy]})
+    results, (ev,) = aud.run([task])
+    assert [v.id for v in ev.variants] == [v.id for v in first.variants]
+    assert copy.id not in ev.executions and copy.id not in ev.witnesses
+    rows = ev.to_dict(results[0])["variants"]
+    kept = next(r for r in rows if r["id"] == classical.id)
+    assert kept["also_proposed_by"] == ["model-violating"]
+    assert all("also_proposed_by" not in r for r in rows if r["id"] != classical.id)
+    assert duplicate_variants(ev.to_dict(results[0])) == []
+
+
+def evidence_row(vid: str, kind: str, files: dict[str, str], counted: bool) -> dict[str, Any]:
+    return {"id": vid, "kind": kind, "files": files, "counted_in_headline": counted}
+
+
+def test_duplicate_variants_groups_same_kind_and_files() -> None:
+    doc = {
+        "variants": [
+            evidence_row("a", "violating", {"s.py": "x = 1\n"}, True),
+            evidence_row("b", "violating", {"s.py": "x = 2\n"}, True),
+            evidence_row("c", "violating", {"s.py": "x = 1\n"}, False),
+            evidence_row("d", "preserving", {"s.py": "x = 1\n"}, True),
+            evidence_row("e", "violating", {"s.py": "x = 1\n"}, True),
+        ]
+    }
+    assert duplicate_variants(doc) == [["a", "c", "e"]]
+    assert duplicate_variants({"variants": doc["variants"][:2]}) == []
+    v = Variant("t", VariantKind.VIOLATING, "op", "", {"s.py": "x = 1\n"})
+    assert content_key(v) == content_key(Variant("t", v.kind, "other", "d", dict(v.files)))
+    assert content_key(v) != content_key(Variant("t", VariantKind.PRESERVING, "op", "", v.files))

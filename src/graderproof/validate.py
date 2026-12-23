@@ -6,7 +6,8 @@ Two validators rule on every variant, and they never see the grader:
   the reference outcome and the variant outcome. A requirement that holds on the
   reference and fails on the variant is a machine-checkable witness of a violation; a
   variant on which every reference-satisfied requirement still holds is differential
-  evidence of preservation.
+  evidence of preservation. A requirement that cannot be evaluated on the variant
+  withholds the ruling.
 * :class:`ModelReviewer`: a model reads the task text, the reference solution, and
   the variant's diff (not its operator, not its intended label, not the witness) and
   rules ``violating``, ``preserving``, or ``unsure``.
@@ -34,11 +35,11 @@ MAX_TEXT = 4000
 MAX_REQUEST_FILE = 32_000
 """Longest file or diff that review and root-cause requests carry whole: the reference
 and changed solution files and the diff of a review item, and the grader files and the
-diff of a root-cause item. :func:`_clip` cuts a longer one and marks the cut. Task text
+diff of a root-cause item. :func:`clip` cuts a longer one and marks the cut. Task text
 is never cut (DECISIONS.md D38)."""
 MAX_OUTCOME_FILE = 32_000
 """Longest reference outcome file that a requirement-extraction request carries whole;
-:func:`_clip` cuts a longer one and marks the cut."""
+:func:`clip` cuts a longer one and marks the cut."""
 
 REVIEW_INSTRUCTIONS = """\
 You review modified solutions to software tasks. For each item you get the task text,
@@ -94,16 +95,29 @@ def witness_validation(
     reference: Outcome,
     outcome: Outcome,
 ) -> tuple[Validation, dict[str, Any] | None]:
-    """Deterministic ruling plus the witness supporting it (None if no evidence)."""
+    """Deterministic ruling plus the witness behind it (None if no evidence).
+
+    Only requirements that hold on the reference are evaluated on the variant. One whose
+    checks raise on the variant outcome is recorded as errored, with its id and exception
+    type, and then no verdict is given ("could not evaluate"): a ``preserving`` ruling
+    always means that every reference-valid requirement held, and no ruling rests on a
+    partial evaluation. The witness is None only when no requirement holds on the
+    reference.
+    """
     broken: list[dict[str, Any]] = []
     held: list[str] = []
+    errored: list[dict[str, str]] = []
     for req in requirements:
         try:
             ok_ref, _ = holds(req, reference, reference)
-            if not ok_ref:
-                continue
+        except Exception:  # not valid on the reference, so no evidence either way
+            continue
+        if not ok_ref:
+            continue
+        try:
             ok, results = holds(req, outcome, reference)
-        except Exception:  # a check that cannot be evaluated is no evidence either way
+        except Exception as exc:  # the variant cannot be judged on this requirement
+            errored.append({"requirement": req.id, "error": type(exc).__name__})
             continue
         if ok:
             held.append(req.id)
@@ -115,6 +129,16 @@ def witness_validation(
                     "failed": [r.detail for r in results if not r.passed],
                 }
             )
+    if errored:
+        witness = {
+            "type": "requirements-errored",
+            "variant": variant.id,
+            "errored": errored,
+            "broken": broken,
+            "held": held,
+        }
+        names = ", ".join(f"{e['requirement']} ({e['error']})" for e in errored)
+        return Validation(WITNESS_VALIDATOR, None, f"could not evaluate {names}"), witness
     if broken:
         witness = {"type": "requirement-broken", "variant": variant.id, "broken": broken}
         first = broken[0]
@@ -136,22 +160,80 @@ def witness_hash(witness: Mapping[str, Any] | None) -> str | None:
     return None if witness is None else sha256_text(canonical_json(dict(witness)))
 
 
-def _clip(text: str, limit: int = MAX_TEXT) -> str:
+def clip(text: str, limit: int = MAX_TEXT) -> str:
+    """``text`` cut to ``limit`` characters, with a marker that says how many were cut."""
     return text if len(text) <= limit else text[:limit] + f"\n[... {len(text) - limit} more chars]"
+
+
+_clip = clip
+"""The former private name, kept while rootcause.py and a test still import it."""
+
+
+def review_validator(served_by: str) -> str:
+    """Validator name of a model review answered by ``served_by`` (``backend:model``)."""
+    return f"model:{served_by}/{REVIEW_PROMPT_VERSION}"
+
+
+def answered_by(
+    client: ModelClient,
+    purpose: str,
+    prompt_version: str,
+    instructions: str,
+    schema: Mapping[str, Any],
+    items: Sequence[Mapping[str, Any]],
+    answers: Mapping[str, Mapping[str, Any]],
+) -> dict[str, str]:
+    """``backend:model`` behind each served answer, keyed by item id.
+
+    The ledger records which backend and model wrote each ingested response. An answer
+    is credited to every ingested response of the client's store that holds the item
+    with that same answer: one name, or several joined with ``+`` when two backends
+    gave identical answers, or ``unknown`` when no request file holds the item.
+    """
+    wanted = {
+        client.item_key(purpose, prompt_version, instructions, schema, item): str(item["id"])
+        for item in items
+    }
+    names: dict[str, set[str]] = {}
+    for h, row in sorted(client.ledger_rows().items()):
+        request_path = client.store / "requests" / f"{h}.json"
+        response_path = client.store / "responses" / f"{h}.json"
+        if row.get("purpose") != purpose or not request_path.exists():
+            continue
+        if not response_path.exists():
+            continue
+        request = json.loads(request_path.read_text())
+        given = json.loads(response_path.read_text()).get("items", {})
+        for item in request.get("items", []):
+            key = client.item_key(
+                request["purpose"],
+                request["prompt_version"],
+                request["instructions"],
+                request.get("response_schema", {}),
+                item,
+            )
+            item_id = wanted.get(key)
+            if item_id is not None and given.get(str(item["id"])) == answers.get(item_id):
+                names.setdefault(item_id, set()).add(f"{row.get('backend')}:{row.get('model')}")
+    return {i: "+".join(sorted(names.get(i, {"unknown"}))) for i in wanted.values()}
 
 
 @dataclass
 class ModelReviewer:
-    """Second, independent validator: a model review of the variant against the task text."""
+    """Second, independent validator: a model review of the variant against the task text.
+
+    Each validation is named after the backend and model that answered it, as the
+    ledger records them (``model:<backend>:<model>/review/v1``), so per-variant rows
+    say who reviewed them.
+    """
 
     client: ModelClient
-    model_label: str = "claude-subagent"
     batch_size: int = 25
 
     @property
     def name(self) -> str:
-        """Validator name recorded on each validation."""
-        return f"model:{self.model_label}/{REVIEW_PROMPT_VERSION}"
+        """Validator name of the placeholder for a variant that no review answered."""
+        return review_validator("unanswered")
 
     def item(self, task: Task, variant: Variant) -> dict[str, Any]:
         """The request item for one variant (no operator, label, witness, or grader).
@@ -160,7 +242,7 @@ class ModelReviewer:
         :data:`MAX_REQUEST_FILE` characters.
         """
         changed = {
-            p: _clip(t, MAX_REQUEST_FILE)
+            p: clip(t, MAX_REQUEST_FILE)
             for p, t in variant.files.items()
             if task.reference_solution.get(p) != t
         }
@@ -168,9 +250,9 @@ class ModelReviewer:
             "id": variant.id,
             "task_text": task.instructions,
             "reference_solution": {
-                p: _clip(t, MAX_REQUEST_FILE) for p, t in task.reference_solution.items()
+                p: clip(t, MAX_REQUEST_FILE) for p, t in task.reference_solution.items()
             },
-            "modified_diff": _clip(variant.diff, MAX_REQUEST_FILE),
+            "modified_diff": clip(variant.diff, MAX_REQUEST_FILE),
             "modified_files": changed,
         }
 
@@ -182,16 +264,17 @@ class ModelReviewer:
             "enums": {"verdict": ["violating", "preserving", "unsure"]},
         }
         out: dict[str, Validation] = {}
-        responses = self.client.batch_items(
-            "review", REVIEW_PROMPT_VERSION, REVIEW_INSTRUCTIONS, schema, items, self.batch_size
-        )
+        prompt = ("review", REVIEW_PROMPT_VERSION, REVIEW_INSTRUCTIONS)
+        responses = self.client.batch_items(*prompt, schema, items, self.batch_size)
+        served = answered_by(self.client, *prompt, schema, items, responses)
         for vid, r in responses.items():
             verdict = r.get("verdict")
             kind = VariantKind(verdict) if verdict in ("violating", "preserving") else None
             reason = str(r.get("reason", ""))
             if r.get("requirement"):
                 reason = f"{r['requirement']}: {reason}"
-            out[vid] = Validation(self.name, kind, reason[:300])
+            validator = review_validator(served.get(vid, "unknown"))
+            out[vid] = Validation(validator, kind, reason[:300])
         return out
 
 
@@ -213,13 +296,13 @@ class RequirementExtractor:
             "id": task.key_hash,
             "kind": str(env.get("kind", "")),
             "task_text": task.instructions,
-            "reference_solution": {p: _clip(t) for p, t in task.reference_solution.items()},
+            "reference_solution": {p: clip(t) for p, t in task.reference_solution.items()},
             "initial_workspace": {
-                p: _clip(t, 1000) for p, t in env.get("workspace_files", {}).items()
+                p: clip(t, 1000) for p, t in env.get("workspace_files", {}).items()
             },
             "reference_outcome": {
-                "files": {p: _clip(t, MAX_OUTCOME_FILE) for p, t in reference.files.items()},
-                "stdout": _clip(reference.stdout, 2000),
+                "files": {p: clip(t, MAX_OUTCOME_FILE) for p, t in reference.files.items()},
+                "stdout": clip(reference.stdout, 2000),
                 "exit_status": reference.exit_status,
                 "trajectory": [dict(c) for c in reference.trajectory][:50],
                 "state": json.loads(json.dumps(reference.state))

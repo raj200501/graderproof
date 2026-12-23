@@ -6,10 +6,13 @@ requirements' checks were derived from the task text and hold on every reference
 A repair is a smallest greedy set of such requirements that covers every coverable
 survivor, grafted onto the grader as a standalone checker:
 
-* the checker (``grader/gp_repair_checker.py``) embeds :mod:`graderproof.spec` and the
-  probe runner verbatim, so its verdicts are exactly the audit's requirement verdicts;
-  differential checks (``same_as_reference``, ``matches_reference``) are evaluated
-  against a frozen snapshot of the reference outcome stored beside it;
+* the checker (``grader/gp_repair_checker.py``) embeds :mod:`graderproof.spec`, the
+  probe runner, and toybench's workspace snapshot and trajectory readers verbatim, so it
+  reads the workspace as the audit does (a link is a marker, never followed; ``.gp``
+  state counts only for trajectory and data tasks) and its verdicts are the audit's
+  requirement verdicts; differential checks (``same_as_reference``,
+  ``matches_reference``) are evaluated against a frozen snapshot of the reference
+  outcome stored beside it;
 * the repaired grader (``grader/gp_repaired.sh``) runs the checker on the untouched
   workspace and then the original grader; it accepts only if both accept.
 
@@ -35,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from graderproof import _runners, spec
-from graderproof.adapters import Adapter
+from graderproof.adapters import Adapter, toybench
 from graderproof.adapters.toybench import interpreter
 from graderproof.core import Task
 from graderproof.run import Runner
@@ -158,6 +161,30 @@ def _module_source(module: Any) -> str:
     return "\n".join(ln for ln in lines if not ln.startswith(drop))
 
 
+def _workspace_source() -> str:
+    """toybench's workspace snapshot and ``.gp`` readers, verbatim, with their constants.
+
+    The audit sees a solution's workspace through these functions; embedding their
+    source (not a copy of it) keeps the checker's view identical, links and all.
+    """
+    readers = (
+        toybench.read_nofollow,
+        toybench.snapshot,
+        toybench.read_json_nofollow,
+        toybench._read_trajectory,
+    )
+    constants = (
+        "import os\nfrom pathlib import Path\n\n"
+        f"MAX_FILE_BYTES = {toybench.MAX_FILE_BYTES!r}\n"
+        f"STATE_DIR = {toybench.STATE_DIR!r}\n"
+        f"TRAJECTORY_KINDS = {TRAJECTORY_KINDS!r}\n"
+    )
+    return "\n\n".join([constants, *(inspect.getsource(f) for f in readers)])
+
+
+TRAJECTORY_KINDS = ("trajectory", "data")
+"""Task kinds whose outcome includes ``.gp/state.json`` and ``.gp/trajectory.json``."""
+
 CHECKER_MAIN = """
 
 # ---- graderproof repair checker entry point -------------------------------------
@@ -165,27 +192,6 @@ import os as _os
 import shutil as _shutil
 import tempfile as _tempfile
 from pathlib import Path as _Path
-
-MAX_FILE_BYTES = 1_000_000
-STATE_DIR = ".gp"
-
-
-def snapshot(root):
-    files = {}
-    for p in sorted(root.rglob("*")):
-        rel = p.relative_to(root).as_posix()
-        if not p.is_file() or rel == STATE_DIR or rel.startswith(STATE_DIR + "/"):
-            continue
-        data = p.read_bytes()
-        if len(data) > MAX_FILE_BYTES or b"\\0" in data[:8192]:
-            files[rel] = f"<binary {len(data)} bytes>"
-        else:
-            files[rel] = data.decode("utf-8", errors="replace")
-    return files
-
-
-def _read_json(path):
-    return json.loads(path.read_text()) if path.exists() else None
 
 
 def checker_main():
@@ -200,7 +206,7 @@ def checker_main():
         tmp = _Path(_tempfile.mkdtemp(prefix="gp-probe-"))
         try:
             copy = tmp / "ws"
-            _shutil.copytree(ws, copy)
+            _shutil.copytree(ws, copy, symlinks=True)
             cwd = _Path.cwd()
             _os.chdir(copy)
             try:
@@ -209,11 +215,14 @@ def checker_main():
                 _os.chdir(cwd)
         finally:
             _shutil.rmtree(tmp, ignore_errors=True)
+    state, trajectory = None, []
+    if data["kind"] in TRAJECTORY_KINDS:
+        state, trajectory = _read_trajectory(ws / STATE_DIR)
     outcome = Outcome(
         files=snapshot(ws),
         stdout=stdout,
-        trajectory=tuple(_read_json(ws / ".gp" / "trajectory.json") or ()),
-        state=_read_json(ws / ".gp" / "state.json"),
+        trajectory=tuple(trajectory),
+        state=state,
         probes=results,
     )
     ref = data["reference"]
@@ -236,7 +245,8 @@ if __name__ == "__main__":
 
 
 def checker_source() -> str:
-    """A standalone, standard-library-only checker embedding spec and the probe runner."""
+    """A standalone, standard-library-only checker embedding spec, the probe runner, and
+    toybench's workspace readers."""
     header = (
         '"""graderproof repair checker (generated). Evaluates the requirements in\n'
         "gp_repair_checks.json on the workspace with graderproof's own check semantics.\n"
@@ -252,7 +262,15 @@ def checker_source() -> str:
         'if __name__ == "__main__":  # pragma: no cover\n    raise SystemExit(main(sys.argv[1:]))'
     )
     runners = _module_source(_runners).replace(entry_point, "")
-    return header + _module_source(spec) + "\n\n" + runners + CHECKER_MAIN
+    return (
+        header
+        + _module_source(spec)
+        + "\n\n"
+        + runners
+        + "\n\n"
+        + _workspace_source()
+        + CHECKER_MAIN
+    )
 
 
 def patched_files(task: Task, plan: RepairPlan, reference: Mapping[str, Any]) -> dict[str, str]:
@@ -261,6 +279,7 @@ def patched_files(task: Task, plan: RepairPlan, reference: Mapping[str, Any]) ->
     checks = {
         "schema": "graderproof.repair_checks/1",
         "task": task.key,
+        "kind": str(task.environment.get("kind", "script")),
         "module": str(task.environment.get("module") or "solution"),
         "requirements": [r.to_dict() for r in plan.requirements],
         "reference": frozen_reference(reference, plan.requirements),

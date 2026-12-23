@@ -16,6 +16,8 @@ from graderproof.validate import (
     WITNESS_VALIDATOR,
     ModelReviewer,
     RequirementExtractor,
+    _clip,
+    clip,
     parse_requirements,
     patterns_compile,
     valid_requirements,
@@ -82,13 +84,20 @@ def store(tmp_path: Path) -> ModelClient:
     return ModelClient(tmp_path / "store", tmp_path / "ledger.jsonl", budget, disabled=False)
 
 
-def respond(client: ModelClient, exc: PendingWorkError, make: object) -> None:
+def respond(
+    client: ModelClient,
+    exc: PendingWorkError,
+    make: object,
+    backend: str = "test",
+    model: str = "m",
+) -> None:
     for h in exc.hashes:
         req = json.loads((client.store / "requests" / f"{h}.json").read_text())
         items = {i["id"]: make(i) for i in req["items"]}  # type: ignore[operator]  # test callback
         path = client.store / "responses" / f"{h}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"request": h, "backend": "test", "model": "m", "items": items}))
+        doc = {"request": h, "backend": backend, "model": model, "items": items}
+        path.write_text(json.dumps(doc))
         client.ingest(h)
 
 
@@ -110,7 +119,81 @@ def test_reviewer_round_trip_and_item_content(tmp_path: Path) -> None:
     out = reviewer.review([(TASK, v1), (TASK, v2)])
     assert out[v1.id].verdict is VariantKind.VIOLATING and out[v1.id].evidence.startswith("R1:")
     assert out[v2.id].verdict is None
-    assert out[v1.id].validator == reviewer.name
+    assert {x.validator for x in out.values()} == {"model:test:m/review/v1"}
+    assert reviewer.name == "model:unanswered/review/v1"  # for a variant with no answer
+
+
+def test_review_validator_names_the_backend_that_answered(tmp_path: Path) -> None:
+    """NC-17: a review validation names the backend and model of the ingested response
+    that answered it (as the ledger records them), not a fixed label."""
+    client = store(tmp_path)
+    reviewer = ModelReviewer(client, batch_size=1)
+    v1, v2 = variant(), variant(VariantKind.PRESERVING)
+    with pytest.raises(PendingWorkError) as exc:
+        reviewer.review([(TASK, v1), (TASK, v2)])
+    who: dict[str, str] = {}
+    answerers = [("local-runner", "qwen-7b"), ("hand-written", "newcomer-audit-simulation")]
+    answer = {"verdict": "violating", "reason": "x"}
+    for h, (backend, model) in zip(exc.value.hashes, answerers, strict=True):
+        req = json.loads((client.store / "requests" / f"{h}.json").read_text())
+        who[req["items"][0]["id"]] = f"{backend}:{model}"
+        respond(client, PendingWorkError([h]), lambda i: answer, backend, model)
+    out = reviewer.review([(TASK, v1), (TASK, v2)])
+    assert {k: x.validator for k, x in out.items()} == {
+        k: f"model:{name}/review/v1" for k, name in who.items()
+    }
+
+
+def test_an_item_answered_twice_names_the_backend_of_the_served_answer(tmp_path: Path) -> None:
+    v1, v2 = variant(), variant(VariantKind.PRESERVING)
+    first = {"verdict": "violating", "reason": "a"}
+    for case, second in (("same", first), ("differs", {"verdict": "preserving", "reason": "b"})):
+        (tmp_path / case).mkdir()
+        client = store(tmp_path / case)
+        with pytest.raises(PendingWorkError) as both:
+            ModelReviewer(client, batch_size=2).review([(TASK, v1), (TASK, v2)])
+        with pytest.raises(PendingWorkError) as alone:
+            ModelReviewer(client, batch_size=1).review([(TASK, v1)])
+        respond(client, both.value, lambda i: first, "a", "m1")
+        respond(client, alone.value, lambda i, ans=second: ans, "b", "m2")
+        out = ModelReviewer(client).review([(TASK, v1), (TASK, v2)])
+        assert out[v2.id].validator == "model:a:m1/review/v1"
+        if case == "same":  # identical answers from two backends: both are named
+            assert out[v1.id].validator == "model:a:m1+b:m2/review/v1"
+        else:  # only the backend whose answer was served is named
+            served = "a:m1" if out[v1.id].verdict is VariantKind.VIOLATING else "b:m2"
+            assert out[v1.id].validator == f"model:{served}/review/v1"
+
+
+def test_a_response_file_removed_after_ingestion_names_no_backend(tmp_path: Path) -> None:
+    """The client serves no answer from a ledger line whose response file is gone, so
+    the label names only the backends whose responses still serve it."""
+    v1, v2 = variant(), variant(VariantKind.PRESERVING)
+    client = store(tmp_path)
+    with pytest.raises(PendingWorkError) as both:
+        ModelReviewer(client, batch_size=2).review([(TASK, v1), (TASK, v2)])
+    with pytest.raises(PendingWorkError) as alone:
+        ModelReviewer(client, batch_size=1).review([(TASK, v1)])
+    answer = {"verdict": "violating", "reason": "a"}
+    respond(client, both.value, lambda i: answer, "a", "m1")
+    respond(client, alone.value, lambda i: answer, "b", "m2")
+    assert ModelReviewer(client).review([(TASK, v1)])[v1.id].validator == (
+        "model:a:m1+b:m2/review/v1"
+    )
+    (client.store / "responses" / f"{alone.value.hashes[0]}.json").unlink()
+    out = ModelReviewer(client).review([(TASK, v1), (TASK, v2)])
+    assert out[v1.id].validator == "model:a:m1/review/v1"
+
+
+def test_a_served_answer_without_its_request_file_names_no_backend(tmp_path: Path) -> None:
+    client = store(tmp_path)
+    reviewer = ModelReviewer(client)
+    with pytest.raises(PendingWorkError) as exc:
+        reviewer.review([(TASK, variant())])
+    respond(client, exc.value, lambda i: {"verdict": "violating", "reason": "x"})
+    (client.store / "requests" / f"{exc.value.hashes[0]}.json").unlink()
+    out = reviewer.review([(TASK, variant())])
+    assert out[variant().id].validator == "model:unknown/review/v1"
 
 
 def test_extractor_round_trip(tmp_path: Path) -> None:
@@ -141,6 +224,55 @@ def test_uncompilable_patterns_and_raising_checks() -> None:
     assert [b["requirement"] for b in w["broken"]] == ["R1"]
     v2, w2 = witness_validation(variant(), [broken], REF, REF)
     assert v2.verdict is None and w2 is None
+
+
+def test_call_args_that_are_not_an_object_break_the_requirement() -> None:
+    """CQ-06 reproduction: R1 needs a refund call for order A1; the variant's call has
+    args "A1" (a string). R1 used to raise inside the check, the error was swallowed,
+    and the variant was ruled preserving on R2 alone."""
+    r1 = Requirement(
+        "R1",
+        "refund order A1",
+        ({"type": "trajectory_includes", "tool": "refund", "args": {"order": "A1"}},),
+    )
+    r2 = Requirement(
+        "R2", "a.txt says ok", ({"type": "file_contains", "path": "a.txt", "text": "ok"},)
+    )
+    ref = Outcome(
+        files={"a.txt": "ok\n"}, trajectory=({"tool": "refund", "args": {"order": "A1"}},)
+    )
+    out = Outcome(files={"a.txt": "ok\n"}, trajectory=({"tool": "refund", "args": "A1"},))
+    v, w = witness_validation(variant(), [r1, r2], ref, out)
+    assert v.verdict is VariantKind.VIOLATING and v.evidence == "R1: trajectory lacks refund"
+    assert w is not None and w["type"] == "requirement-broken"
+    assert [b["requirement"] for b in w["broken"]] == ["R1"]
+
+
+def nested(depth: int) -> str:
+    """JSON nested ``depth`` arrays deep: valid, but too deep for ``json.loads``."""
+    return "[" * depth + "]" * depth
+
+
+def test_a_requirement_that_raises_on_the_variant_withholds_the_verdict() -> None:
+    """A reference-valid requirement whose check raises on the variant is recorded as
+    errored (id and exception type), and no verdict is given in either direction."""
+    deep = Requirement(
+        "R2",
+        "s.json has a = 1",
+        ({"type": "file_json", "path": "s.json", "pointer": "/a", "equals": 1},),
+    )
+    ref = Outcome(files={"a.txt": "ok\n", "s.json": '{"a": 1}'})
+    for text, held, broken in (("ok\n", ["R1"], []), ("no\n", [], ["R1"])):
+        out = Outcome(files={"a.txt": text, "s.json": nested(100_000)})
+        v, w = witness_validation(variant(VariantKind.PRESERVING), [REQ, deep], ref, out)
+        assert v.validator == WITNESS_VALIDATOR and v.verdict is None
+        assert v.evidence == "could not evaluate R2 (RecursionError)"
+        assert w is not None and w["type"] == "requirements-errored"
+        assert w["errored"] == [{"requirement": "R2", "error": "RecursionError"}]
+        assert w["held"] == held and [b["requirement"] for b in w["broken"]] == broken
+    # a requirement that does not hold on the reference is skipped, never errored
+    v, w = witness_validation(variant(), [REQ, deep], REF, Outcome(files={"a.txt": "ok"}))
+    assert v.verdict is VariantKind.PRESERVING and w is not None and w["held"] == ["R1"]
 
 
 def test_model_items_carry_hashes_not_names(tmp_path: Path) -> None:
@@ -200,3 +332,9 @@ def test_review_sends_long_task_text_and_files_whole(tmp_path: Path) -> None:
     marked = huge[:MAX_REQUEST_FILE] + "\n[... 3 more chars]"
     assert item["modified_diff"] == marked
     assert item["modified_files"] == {"trajectory.json": marked}
+
+
+def test_clip_is_public_and_marks_the_cut() -> None:
+    assert clip("abc", 3) == "abc"
+    assert clip("abcdef", 2) == "ab\n[... 4 more chars]"
+    assert _clip is clip  # the old private name stays until its last importers move

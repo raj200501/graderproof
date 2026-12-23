@@ -8,7 +8,6 @@ from graderproof.score import (
     VariantResult,
     aggregate,
     agreement,
-    by_key,
     operator_counts,
     unsure_count,
     variant_record,
@@ -88,7 +87,6 @@ def test_aggregate_and_helpers() -> None:
     assert (agree, judged) == (2, 3) and rate is not None
     counts = operator_counts([a, b, c])
     assert counts["op"]["survived"] == 1 and counts["x"]["counted"] == 1
-    assert by_key([a])["b:a"] is a
     rec = variant_record("ha", a.variants[0], "f" * 64)
     assert (
         rec["counted_in_headline"]
@@ -111,3 +109,30 @@ def test_unsure_verdicts_are_not_judged_for_agreement() -> None:
     assert agreement([t]) == (0.5, 1, 2)
     assert unsure_count([t]) == 2
     assert aggregate([t], seed=1, replicates=20).n_unsure_variants == 2
+
+
+def test_operator_counts_cover_scorable_tasks_only() -> None:
+    """counted, survived, and wrongly_rejected all cover scorable tasks only, so
+    survived / counted is a per-operator rate; generated covers every task (CQ-17)."""
+    scorable = TaskResult(
+        "b:a",
+        "ha",
+        Determinism.STABLE_PASS,
+        1,
+        0,
+        [VariantResult(make(V, (V, V)), True, 3), VariantResult(make(P, (P, P)), False, 3)],
+    )
+    flaky = TaskResult(
+        "b:f",
+        "hf",
+        Determinism.FLAKY,
+        1,
+        0,
+        [
+            VariantResult(make(V, (V, V), n=1), True, 3),
+            VariantResult(make(P, (P, P), n=1), False, 3),
+        ],
+    )
+    assert all(vr.counted for t in (scorable, flaky) for vr in t.variants)
+    counts = operator_counts([scorable, flaky])
+    assert counts == {"op": {"generated": 4, "counted": 2, "survived": 1, "wrongly_rejected": 1}}
