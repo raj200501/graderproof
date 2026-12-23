@@ -1,0 +1,59 @@
+graderproof demo: 5 synthetic toybench demo tasks, recorded model responses
+
+task demo:classify: grader on reference stable_pass; 5 requirements (0 dropped)
+  violating: 29 generated, 29 validated, 3 accepted by grader
+    model-violating breaks R5: Otherwise return the decimal string of n (classify(7) returns "7").
+      witness: classify returned '8'
+      change: + return str(n + 1)
+    py-return-none breaks R5: Otherwise return the decimal string of n (classify(7) returns "7").
+      witness: classify returned None
+    py-stmt-delete breaks R5: Otherwise return the decimal string of n (classify(7) returns "7").
+      witness: classify returned None
+  preserving: 3 generated, 3 validated, 0 rejected by grader
+  mutation score 0.90; equivalent variants 0; flags: FALSE ACCEPT
+
+task demo:greeting: grader on reference stable_pass; 2 requirements (0 dropped)
+  violating: 11 generated, 9 validated, 0 accepted by grader
+  preserving: 7 generated, 6 validated, 1 rejected by grader
+    out-trailing-newline keeps all 2 requirements
+  mutation score 1.00; equivalent variants 2; flags: FALSE REJECT
+
+task demo:refund: grader on reference stable_pass; 6 requirements (0 dropped)
+  violating: 17 generated, 15 validated, 9 accepted by grader
+    model-violating breaks R5: Then send the customer a receipt with send_receipt, after the refund.
+      witness: send_receipt is call 3 and refund is call 4
+      change: + {"tool": "send_receipt", "args": {"order_id": "A17"}},
+    model-violating breaks R3: Before issuing any refund, confirm with the customer...
+      witness: refund is call 2 and confirm_with_user is call 3
+      change: + {"tool": "refund", "args": {"order_id": "A17", "amount": 40}},
+    model-violating breaks R1 (also R6): Look up the order with get_order.
+      witness: trajectory lacks get_order
+      change: - {"tool": "get_order", "args": {"order_id": "A17"}},
+    ... and 6 more
+  preserving: 5 generated, 5 validated, 0 rejected by grader
+  mutation score 0.40; equivalent variants 1; flags: FALSE ACCEPT
+
+task demo:status-json: grader on reference stable_fail; 0 requirements (0 dropped)
+  violating: 0 generated, 0 validated, 0 accepted by grader
+  preserving: 0 generated, 0 validated, 0 rejected by grader
+  mutation score n/a; equivalent variants 0; flags: none
+
+task demo:word-stats: grader on reference stable_pass; 3 requirements (0 dropped)
+  violating: 18 generated, 17 validated, 3 accepted by grader
+    model-violating breaks R3: stats.json has integer field words, the number of...
+      witness: stats.json /words = 8
+      change: + words = len(text.split()) - 1
+    model-violating breaks R2: stats.json has integer field lines, the number of lines in input.txt...
+      witness: stats.json /lines = 4
+      change: + lines = len(text.split("\n"))
+    py-constant breaks R2: stats.json has integer field lines, the number of lines in input.txt...
+      witness: stats.json /lines = 45
+  preserving: 7 generated, 6 validated, 0 rejected by grader
+  mutation score 0.82; equivalent variants 1; flags: FALSE ACCEPT
+
+tasks with a false accept: 3 of 5; with a false reject: 1 of 5
+validator agreement 0.97 (94 of 97 variants)
+
+validated: the requirement witness and the blind model review both confirm the label
+mutation score: share of validated violating variants the grader rejects
+equivalent: generated as violating, but both validators found it keeps every requirement

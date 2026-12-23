@@ -37,8 +37,12 @@ typecheck: ## mypy --strict on the package, tools, and tests
 
 ci: lint typecheck test demo ## everything CI runs
 
+# macOS has its own golden output: BSD wc pads its count, so one demo task's strict grader
+# rejects its reference there (examples/demo/README.md, D66).
+DEMO_GOLDEN := tests/golden/demo_output$(if $(filter Darwin,$(shell uname -s)),.macos,).txt
+
 demo: ## offline demo from recorded fixtures (output must equal tests/golden/demo_output.txt)
-	@GRADERPROOF_NO_MODEL_CALLS=1 $(RUN) graderproof demo --check tests/golden/demo_output.txt
+	@GRADERPROOF_NO_MODEL_CALLS=1 $(RUN) graderproof demo --check $(DEMO_GOLDEN)
 
 verify: ## recompute the headline numbers from banked rows and compare (offline, seconds)
 	@GRADERPROOF_NO_MODEL_CALLS=1 $(PY) tools/verify.py

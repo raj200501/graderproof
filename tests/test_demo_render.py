@@ -118,3 +118,30 @@ def test_the_two_model_preserving_lines_are_told_apart_by_their_change() -> None
 def test_the_report_ends_with_its_legend() -> None:
     assert GOLDEN.splitlines()[-len(demo.LEGEND) :] == list(demo.LEGEND)
     assert all(len(line) <= 100 for line in demo.LEGEND)
+
+
+def macos_variant(linux: str) -> str:
+    """The demo's output on macOS (D66): status-json's grader rejects its reference there
+    (BSD wc pads its count), so that task is not scored; every other line is unchanged."""
+    start = linux.index("task demo:status-json:")
+    end = linux.index("\n\n", start)
+    block = (
+        "task demo:status-json: grader on reference stable_fail; 0 requirements (0 dropped)\n"
+        "  violating: 0 generated, 0 validated, 0 accepted by grader\n"
+        "  preserving: 0 generated, 0 validated, 0 rejected by grader\n"
+        "  mutation score n/a; equivalent variants 0; flags: none"
+    )
+    out = linux[:start] + block + linux[end:]
+    out = out.replace("with a false reject: 2 of 5", "with a false reject: 1 of 5")
+    return out.replace(
+        "validator agreement 0.96 (105 of 109 variants)",
+        "validator agreement 0.97 (94 of 97 variants)",
+    )
+
+
+def test_the_macos_golden_differs_only_where_bsd_wc_changes_the_outcome() -> None:
+    """Keeps tests/golden/demo_output.macos.txt in step with the Linux golden file: a
+    renderer change must update both (regenerate the macOS file with macos_variant)."""
+    macos = (ROOT / "tests" / "golden" / "demo_output.macos.txt").read_text(encoding="utf-8")
+    assert macos == macos_variant(GOLDEN)
+    assert macos != GOLDEN
