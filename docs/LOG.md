@@ -1,6 +1,6 @@
 # Iteration log
 
-History moved out of STATUS.md, newest first.
+History moved out of STATUS.md, newest first. Written by the build agents as they worked, so it records the constraints of the build environment along with the results.
 
 ## 2026-12-23, goal_turn 9: improvement loop, sandbox hardening
 

@@ -1,6 +1,6 @@
 # Decisions
 
-Assumptions, interpretations, substitutions, and deviations, each dated and written before acting on it (non-negotiable 10). Newest last. Decision ids are stable and are cited by artifacts (for example `substitute_for.decision`).
+Assumptions, interpretations, substitutions, and deviations, each dated and written before acting on it (non-negotiable 10). Newest last. Written by the build agents as they worked, so entries also record the constraints of the build environment. Decision ids are stable and are cited by artifacts (for example `substitute_for.decision`).
 
 ## D1 (2026-10-23) No push without ALLOW_PUSH
 

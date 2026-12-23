@@ -3,6 +3,8 @@ STATE: ACTIVE
 
 # graderproof status
 
+This is the build agents' working state, written as they worked (see CLAUDE.md); the README's Status section is the public summary. "Needs Raj" lists actions only the repository owner can take.
+
 Updated 2026-12-23. History lives in docs/LOG.md.
 
 ## Gates (from `python tools/ship_check.py --fast`; only a full run counts)
