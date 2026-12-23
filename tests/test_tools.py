@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tomllib
 from collections import Counter
@@ -461,9 +462,15 @@ def test_push_triggered_ci_pins_what_moves_under_it() -> None:
         assert not str(job["runs-on"]).endswith("-latest"), f"{name} runs on a moving image"
     assert int(doc["jobs"]["ci"]["timeout-minutes"]) >= 20
     for path in sorted(workflows.glob("*.yml")):
-        for job in yaml.safe_load(path.read_text())["jobs"].values():
+        workflow = yaml.safe_load(path.read_text())
+        # actions/checkout runs `git init`; GitHub serves this repository in SHA-1.
+        assert workflow["env"] == {"GIT_DEFAULT_HASH": "sha1"}, path.name
+        for job in workflow["jobs"].values():
             for step in job["steps"]:
-                if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+                uses = str(step.get("uses", ""))
+                if uses:  # the commit each job downloaded, not a tag its owner can move
+                    assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", uses), uses
+                if uses.startswith("astral-sh/setup-uv@"):
                     assert str((step.get("with") or {}).get("version", "")).count(".") == 2
 
 
@@ -474,6 +481,23 @@ def test_pyproject_declares_the_license_once() -> None:
         project = tomllib.load(fh)["project"]
     assert project["license"] == "MIT" and project["license-files"] == ["LICENSE"]
     assert not [c for c in project["classifiers"] if c.startswith("License ::")]
+
+
+def test_build_backend_is_constrained_to_known_versions() -> None:
+    """D69: uv does not lock build dependencies, so pyproject.toml pins the backend and its
+    dependencies for `make setup`, and uv.lock records the same constraints."""
+    root = Path(__file__).resolve().parent.parent
+    with (root / "pyproject.toml").open("rb") as fh:
+        doc = tomllib.load(fh)
+    pins = doc["tool"]["uv"]["build-constraint-dependencies"]
+    names = {pin.split("==")[0] for pin in pins if re.fullmatch(r"[\w.-]+==[\w.]+", pin)}
+    assert len(names) == len(pins) and {"hatchling", "trove-classifiers"} <= names
+    assert doc["build-system"]["requires"] == ["hatchling>=1.25"]
+    with (root / "uv.lock").open("rb") as fh:
+        manifest = tomllib.load(fh)["manifest"]
+    assert sorted(manifest["build-constraints"], key=str) == sorted(
+        [{"name": n, "specifier": "==" + v} for n, v in (p.split("==") for p in pins)], key=str
+    )
 
 
 def test_makefile_tools_use_the_project_environment() -> None:

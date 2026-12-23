@@ -40,9 +40,13 @@ def test_timeout_and_truncation(tmp_path: Path) -> None:
     )
     assert res.timed_out
     assert res.exit_status == 124
+    # Its own time limit: this run checks output truncation, and a busy runner can stall
+    # for half a second (D69).
+    roomy = sb.Limits(timeout_s=30, output_bytes=10)
     quick = sb.LocalSandbox().run(
-        ["sh", "-c", "printf 0123456789abcdef"], tmp_path, [tmp_path], limits=lim
+        ["sh", "-c", "printf 0123456789abcdef"], tmp_path, [tmp_path], limits=roomy
     )
+    assert not quick.timed_out
     assert quick.stdout.startswith("0123456789")
     assert "truncated" in quick.stdout
 

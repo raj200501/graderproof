@@ -53,6 +53,18 @@ dev = [
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# uv does not lock build dependencies: these are what `hatchling>=1.25` resolved to when CI
+# last passed, so a new release cannot change how `make setup` builds the project (D69).
+build-constraint-dependencies = [
+    "hatchling==1.33.0",
+    "packaging==26.4",
+    "pathspec==1.1.1",
+    "pluggy==1.7.0",
+    "tomlkit==0.15.3",
+    "trove-classifiers==2026.9.21.13",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/graderproof"]
 
