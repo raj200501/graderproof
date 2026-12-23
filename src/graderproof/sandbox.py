@@ -1,30 +1,40 @@
 """Sandboxed execution for solutions, graders, and checks.
 
 Third-party code (graders, task repositories, benchmark scripts) never runs directly
-on the host. Backends, in order of preference:
+on the host. Backends, strongest first:
 
-* :class:`DockerSandbox`: ``docker run --network none`` (needs a daemon and an image);
 * :class:`BwrapSandbox`: bubblewrap with a read-only root, writable bind mounts only
   for the workspace, no network, private PID/IPC/UTS namespaces, a tmpfs ``/tmp``, and
   the home directory, the repository's private/ directory, other home directories,
   ``/root`` and ``/run`` hidden; on a root host the child runs as an unprivileged user
-  (DECISIONS.md D48);
+  (DECISIONS.md D48). It is the only backend that isolates writes, so third-party
+  tasks and confirmatory runs need it;
 * :class:`UnshareSandbox`: a user and network namespace (no network, but no write
-  isolation), acceptable only for this project's own generated tasks;
-* :class:`LocalSandbox`: no isolation, for project-generated tasks in tests only.
+  isolation), acceptable only for tasks you wrote yourself;
+* :class:`LocalSandbox`: no isolation beyond the scrubbed environment and limits, for
+  tasks you wrote yourself (tests, the demo fallback, ``--sandbox local``).
 
 Every backend runs the child with a scrubbed environment (no tokens, API keys, SSH
 agent, or cloud credentials; ``GIT_CONFIG_NOSYSTEM=1``, ``GIT_CONFIG_GLOBAL=/dev/null``)
 and POSIX resource limits.
+
+A result whose command never started has ``launch_failed`` set: the sandbox binary was
+missing, or bubblewrap, setpriv, or unshare failed to set up the sandbox (an error line
+from the tool, confirmed by rerunning the same setup with ``true`` as the child). Such
+a result carries no verdict; :class:`graderproof.run.Runner` refuses to score it. An
+exit status alone (127, for example) never marks a launch failure, because a solution
+may exit with any status.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import resource
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -58,6 +68,8 @@ class ExecResult:
     duration_s: float
     timed_out: bool
     backend: str
+    launch_failed: bool = False
+    """The sandbox could not start the command at all, so there is no verdict."""
 
 
 def scrubbed_env(home: Path, extra: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -100,6 +112,7 @@ def _truncate(text: str, limit: int) -> str:
 def execute(cmd: Sequence[str], env: Mapping[str, str], limits: Limits, backend: str) -> ExecResult:
     """Run a fully built command with limits and a timeout; never raises on child failure."""
     start = time.monotonic()
+    launch_failed = False
     try:
         proc = subprocess.run(
             list(cmd),
@@ -118,6 +131,7 @@ def execute(cmd: Sequence[str], env: Mapping[str, str], limits: Limits, backend:
         status, timed_out = 124, True
     except OSError as exc:
         out, err, status, timed_out = "", f"could not start {cmd[0]}: {exc}", 127, False
+        launch_failed = True
     return ExecResult(
         exit_status=status,
         stdout=_truncate(out, limits.output_bytes),
@@ -125,7 +139,32 @@ def execute(cmd: Sequence[str], env: Mapping[str, str], limits: Limits, backend:
         duration_s=time.monotonic() - start,
         timed_out=timed_out,
         backend=backend,
+        launch_failed=launch_failed,
     )
+
+
+def tool_error(stderr: str, tools: Sequence[str]) -> bool:
+    """Whether a line of ``stderr`` is an error message of one of ``tools`` (``tool: ...``)."""
+    prefixes = tuple(f"{t}: " for t in tools)
+    return any(line.startswith(prefixes) for line in stderr.splitlines())
+
+
+def confirm_launch(
+    result: ExecResult, tools: Sequence[str], probe: Callable[[], ExecResult]
+) -> ExecResult:
+    """``result``, marked as a launch failure when the sandbox tool itself failed.
+
+    A failed run with an error line from one of ``tools`` (bubblewrap, setpriv,
+    unshare) is ambiguous, because the child may print such a line itself. ``probe``
+    reruns the same sandbox setup with ``true`` as the child: only when that fails too
+    is the result a launch failure. Successful, timed-out, and other failed runs are
+    returned unchanged without a probe.
+    """
+    if result.exit_status == 0 or result.timed_out or result.launch_failed:
+        return result
+    if not tool_error(result.stderr, tools) or probe().exit_status == 0:
+        return result
+    return dataclasses.replace(result, launch_failed=True)
 
 
 def checkouts(repo: Path) -> list[Path]:
@@ -317,7 +356,15 @@ class BwrapSandbox:
         if self.child_prefix():
             for w in writable:
                 give_to(w, NOBODY)
-        return execute(cmd, scrubbed_env(cwd, env), lim, self.name)
+        child_env = scrubbed_env(cwd, env)
+        result = execute(cmd, child_env, lim, self.name)
+
+        def probe() -> ExecResult:
+            return execute(
+                self.command(["true"], cwd, writable, readonly), child_env, lim, self.name
+            )
+
+        return confirm_launch(result, ("bwrap", "setpriv"), probe)
 
 
 @dataclass
@@ -339,7 +386,12 @@ class UnshareSandbox:
         """Run ``argv`` in a fresh network namespace."""
         lim = limits or Limits()
         cmd = ["unshare", "-rn", "--", "sh", "-c", 'cd "$0" && exec "$@"', str(cwd), *argv]
-        return execute(cmd, scrubbed_env(cwd, env), lim, self.name)
+        child_env = scrubbed_env(cwd, env)
+        result = execute(cmd, child_env, lim, self.name)
+        probe = ["unshare", "-rn", "--", "true"]
+        return confirm_launch(
+            result, ("unshare",), lambda: execute(probe, child_env, lim, self.name)
+        )
 
 
 @dataclass
@@ -362,40 +414,6 @@ class LocalSandbox:
         lim = limits or Limits()
         cmd = ["sh", "-c", 'cd "$0" && exec "$@"', str(cwd), *argv]
         return execute(cmd, scrubbed_env(cwd, env), lim, self.name)
-
-
-@dataclass
-class DockerSandbox:
-    """``docker run --network none`` in a task image."""
-
-    image: str
-    name: str = "docker"
-    isolates_writes: bool = True
-
-    def command(
-        self, argv: Sequence[str], cwd: Path, writable: Sequence[Path], limits: Limits
-    ) -> list[str]:
-        """The docker command line for ``argv``."""
-        cmd = ["docker", "run", "--rm", "--network", "none", "--memory", f"{limits.memory_mb}m"]
-        cmd += ["--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
-        for w in writable:
-            cmd += ["-v", f"{w}:{w}"]
-        cmd += ["-w", str(cwd), self.image, *argv]
-        return cmd
-
-    def run(
-        self,
-        argv: Sequence[str],
-        cwd: Path,
-        writable: Sequence[Path],
-        readonly: Sequence[Path] = (),
-        env: Mapping[str, str] | None = None,
-        limits: Limits | None = None,
-    ) -> ExecResult:
-        """Run ``argv`` in a container with no network."""
-        lim = limits or Limits()
-        cmd = self.command(argv, cwd, [*writable, *readonly], lim)
-        return execute(cmd, scrubbed_env(cwd), lim, self.name)
 
 
 def python_roots() -> list[Path]:
@@ -426,10 +444,34 @@ def unshare_works() -> bool:
     return probe.returncode == 0
 
 
+def launch_problem(sandbox: Sandbox, limits: Limits | None = None) -> str:
+    """Why ``sandbox`` cannot run a trivial command here; empty when it can.
+
+    The probe runs ``true`` through the sandbox's own command line in a fresh temporary
+    workspace, so it exercises the same mounts, namespaces, and privilege drop as a task.
+    """
+    ws = Path(tempfile.mkdtemp(prefix="gp-probe-"))
+    try:
+        res = sandbox.run(["true"], ws, [ws], limits=limits or Limits(timeout_s=30.0))
+    finally:
+        shutil.rmtree(ws, ignore_errors=True)
+    if res.exit_status == 0 and not res.timed_out:
+        return ""
+    if res.timed_out:
+        return "timed out"
+    lines = [line.strip() for line in res.stderr.splitlines() if line.strip()]
+    return lines[-1] if lines else f"exit status {res.exit_status}"
+
+
 def best_sandbox(require_write_isolation: bool = True) -> Sandbox | None:
-    """The strongest available host sandbox (Docker needs an image, so it is chosen per task)."""
-    if bwrap_works():
-        return BwrapSandbox()
-    if not require_write_isolation and unshare_works():
-        return UnshareSandbox()
+    """The strongest sandbox that can run a command here (None if there is none).
+
+    Without write isolation required, a network namespace is the fallback.
+    """
+    bwrap = BwrapSandbox()
+    if bwrap_works() and not launch_problem(bwrap):
+        return bwrap
+    unshare = UnshareSandbox()
+    if not require_write_isolation and unshare_works() and not launch_problem(unshare):
+        return unshare
     return None
