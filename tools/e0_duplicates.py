@@ -17,7 +17,9 @@ one a current audit keeps (evidence rows are in run order):
   (``artifacts/e0/summary.json``) and both recomputed with the later copies dropped.
 
 Each banked value is first recomputed from the evidence and must equal the banked task
-row and summary, so the definitions here match ``graderproof.score``. Writes
+row and summary (the banked mean within 1e-12), so the definitions here match
+``graderproof.score``. Means use ``math.fsum``, so the file is the same on every Python
+version. Writes
 ``artifacts/e0/duplicates.json``; ``--check`` recomputes it and exits 1 when the banked
 file differs.
 """
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -41,6 +44,22 @@ METHOD = {
     "counted": "counted_in_headline in the evidence row",
     "scorable": 'determinism == "stable_pass"',
 }
+
+
+def mean(values: Sequence[float]) -> float | None:
+    """Mean with ``math.fsum``, correctly rounded on every Python version.
+
+    Python 3.12 changed ``sum`` over floats to compensated summation, so a plain ``sum``
+    can differ in the last bit between the 3.11 and 3.12 CI jobs.
+    """
+    return math.fsum(values) / len(values) if values else None
+
+
+def same_float(a: float | None, b: float | None) -> bool:
+    """Equal, or both floats within 1e-12 (the tolerance ``make verify`` uses)."""
+    if a is None or b is None:
+        return a is b
+    return math.isclose(a, b, rel_tol=0.0, abs_tol=1e-12)
 
 
 def counted(rows: Sequence[Mapping[str, Any]], kind: str) -> list[Mapping[str, Any]]:
@@ -123,8 +142,8 @@ def compute(e0: Path) -> dict[str, Any]:
     aggregate = summary["aggregate"]
     scorable = [t for t in banked_tasks.values() if t.get("determinism") == "stable_pass"]
     scores = [t["mutation_score"] for t in scorable if t.get("mutation_score") is not None]
-    banked_mean = sum(scores) / len(scores) if scores else None
-    if banked_mean != aggregate["mean_mutation_score"]:
+    banked_mean = mean(scores)
+    if not same_float(banked_mean, aggregate["mean_mutation_score"]):
         raise ValueError(
             f"recomputed mean mutation score {banked_mean!r} != banked "
             f"{aggregate['mean_mutation_score']!r}"
@@ -155,9 +174,7 @@ def compute(e0: Path) -> dict[str, Any]:
             },
             "mean_mutation_score": {
                 "banked": aggregate["mean_mutation_score"],
-                "without_later_copies": (
-                    sum(kept_scores) / len(kept_scores) if kept_scores else None
-                ),
+                "without_later_copies": (mean(kept_scores)),
             },
         },
     }

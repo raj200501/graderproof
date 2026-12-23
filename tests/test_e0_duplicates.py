@@ -106,3 +106,22 @@ def test_banked_report_is_current() -> None:
     assert banked.is_file(), "run tools/e0_duplicates.py to bank artifacts/e0/duplicates.json"
     fresh = json.dumps(dup.compute(REPO / "artifacts" / "e0"), indent=2, sort_keys=True) + "\n"
     assert banked.read_text(encoding="utf-8") == fresh
+
+
+def test_the_banked_mean_is_compared_within_a_float_tolerance(tmp_path: Path) -> None:
+    e0 = make_e0(tmp_path)
+    summary = json.loads((e0 / "summary.json").read_text())
+    summary["aggregate"]["mean_mutation_score"] += 1e-16  # another Python's summation
+    (e0 / "summary.json").write_text(json.dumps(summary))
+    assert dup.compute(e0)["n_groups"] == 1
+    summary["aggregate"]["mean_mutation_score"] += 1e-9
+    (e0 / "summary.json").write_text(json.dumps(summary))
+    with pytest.raises(ValueError, match="mean mutation score"):
+        dup.compute(e0)
+
+
+def test_mean_is_correctly_rounded() -> None:
+    values = [0.1] * 10
+    assert dup.mean(values) == 0.1  # a plain left-to-right sum gives 0.09999999999999999
+    assert dup.mean([]) is None
+    assert dup.same_float(None, None) and not dup.same_float(None, 0.0)
