@@ -165,6 +165,26 @@ def test_an_item_answered_twice_names_the_backend_of_the_served_answer(tmp_path:
             assert out[v1.id].validator == f"model:{served}/review/v1"
 
 
+def test_a_response_file_removed_after_ingestion_names_no_backend(tmp_path: Path) -> None:
+    """The client serves no answer from a ledger line whose response file is gone, so
+    the label names only the backends whose responses still serve it."""
+    v1, v2 = variant(), variant(VariantKind.PRESERVING)
+    client = store(tmp_path)
+    with pytest.raises(PendingWorkError) as both:
+        ModelReviewer(client, batch_size=2).review([(TASK, v1), (TASK, v2)])
+    with pytest.raises(PendingWorkError) as alone:
+        ModelReviewer(client, batch_size=1).review([(TASK, v1)])
+    answer = {"verdict": "violating", "reason": "a"}
+    respond(client, both.value, lambda i: answer, "a", "m1")
+    respond(client, alone.value, lambda i: answer, "b", "m2")
+    assert ModelReviewer(client).review([(TASK, v1)])[v1.id].validator == (
+        "model:a:m1+b:m2/review/v1"
+    )
+    (client.store / "responses" / f"{alone.value.hashes[0]}.json").unlink()
+    out = ModelReviewer(client).review([(TASK, v1), (TASK, v2)])
+    assert out[v1.id].validator == "model:a:m1/review/v1"
+
+
 def test_a_served_answer_without_its_request_file_names_no_backend(tmp_path: Path) -> None:
     client = store(tmp_path)
     reviewer = ModelReviewer(client)
