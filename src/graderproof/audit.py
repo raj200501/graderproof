@@ -3,13 +3,17 @@
 Stages, each over every task so model calls can be batched, and each one method of
 :class:`Auditor`:
 
-A. Reference: run the unmodified reference once to see what it produces.
-B. Requirements: extract requirements from the task text (model, via the client
-   wrapper).
-C. Classical variants: determinism pre-check (grade the reference ``k`` times with the
-   requirement probes); keep requirements that hold on every reference run; generate
-   classical variants; execute each variant once; validate it deterministically
-   (witness).
+A. Reference: grade the unmodified reference ``k`` times (determinism pre-check) before
+   any model request. A task whose reference solution could not run on the first run
+   (exit 126 or 127, or a timeout), or whose grader rejects the reference or is flaky on
+   it, is not scorable: it is reported with its determinism, gets no requirements,
+   variants, or model requests, and one line on stderr says why.
+B. Requirements: extract requirements from the task text and the first reference
+   outcome (model, via the client wrapper) for the remaining tasks.
+C. Classical variants: keep requirements that hold on every reference run (when they
+   need function-call probes, the reference is graded ``k`` more times with them, and
+   those runs decide its determinism); generate classical variants; execute each
+   variant once; validate it deterministically (witness).
 C2. Proposals: ask the model for requirement-targeted and equivalent variants
    (optional), then execute and witness-validate them the same way. A proposal with the
    kind and files of a variant already executed is skipped and recorded on that variant.
@@ -181,6 +185,39 @@ def default_generator(config: AuditConfig) -> Generator:
     )
 
 
+SOLUTION_NOT_RUN = frozenset({126, 127})
+"""Exit statuses of a solution command that never ran, as a shell reports them: found but
+not executable (126) or not found (127), for example a mistyped solution entry."""
+
+
+def solution_failure(outcome: Outcome) -> str | None:
+    """Why a solution could not run (``exit 126``, ``exit 127``, or ``timed out``), or None.
+
+    Only the solution's own process counts, never the grader. The last line of the
+    solution's stderr, cut at 200 characters, follows a colon when there is one.
+    """
+    if outcome.timed_out:
+        why = "timed out"
+    elif outcome.exit_status in SOLUTION_NOT_RUN:
+        why = f"exit {outcome.exit_status}"
+    else:
+        return None
+    lines = [line.strip() for line in outcome.stderr.splitlines() if line.strip()]
+    return f"{why}: {lines[-1][:200]}" if lines else why
+
+
+def _grader_reason(det: Determinism, runs: int, probed: bool = False) -> str:
+    """Why the grader's behavior on the reference makes a task not scorable."""
+    verb = "rejects" if det is Determinism.STABLE_FAIL else "is flaky on"
+    with_probes = " with function-call probes" if probed else ""
+    return f"grader {verb} the reference ({runs} runs{with_probes})"
+
+
+def _skipped(task: Task, reason: str, when: str = "before requirement extraction") -> None:
+    """One line on stderr for a task that is not scorable and gets no variants."""
+    print(f"task {task.key}: {reason}; not scorable, skipped {when}", file=sys.stderr)
+
+
 @dataclass
 class Auditor:
     """Runs the audit stages of the module docstring over a list of tasks."""
@@ -201,68 +238,111 @@ class Auditor:
         variants ran, listing every unanswered proposal and review request.
         """
         evidence = {t.key: TaskEvidence(task=t) for t in tasks}
-        first = self._reference_stage(tasks)
-        requirements = self._requirements_stage(tasks, first)
-        determinism, classical = self._classical_stage(tasks, requirements, evidence)
-        proposed, pending = self._proposal_stage(tasks, evidence)
+        determinism, references = self._reference_stage(tasks, evidence)
+        kept = [t for t in tasks if t.key in references]
+        requirements = self._requirements_stage(kept, references)
+        classical = self._classical_stage(kept, requirements, references, determinism, evidence)
+        scorable = [t for t in kept if determinism[t.key] is Determinism.STABLE_PASS]
+        proposed, pending = self._proposal_stage(scorable, evidence)
         reviews, unanswered = self._review_stage([classical, proposed])
         if pending or unanswered:
             raise PendingWorkError([*pending, *unanswered])
         results = self._score_stage(tasks, determinism, evidence, reviews)
         return results, [evidence[t.key] for t in tasks]
 
-    def _reference_stage(self, tasks: Sequence[Task]) -> dict[str, Outcome]:
-        """Stage A: run each unmodified reference once; its outcome by task key."""
-        return {t.key: self.runner.execute(t, t.reference_solution).outcome for t in tasks}
+    def _reference_stage(
+        self, tasks: Sequence[Task], evidence: Mapping[str, TaskEvidence]
+    ) -> tuple[dict[str, Determinism], dict[str, list[Execution]]]:
+        """Stage A: grade each unmodified reference ``k`` times, before any model request.
+
+        Returns the determinism of every task and the reference runs of the tasks that go
+        on to stage B. A task stops here, with one line on stderr, when its reference
+        solution could not run on the first run (:func:`solution_failure`) or when the
+        grader rejects the reference or is flaky on it. Such a task is not scorable, so
+        it would get no indicators anyway; it is reported with its determinism and its
+        first reference outcome only. A solution that could not run counts as a rejected
+        reference (``stable_fail``) even when the grader accepted it.
+        """
+        determinism: dict[str, Determinism] = {}
+        references: dict[str, list[Execution]] = {}
+        for t in tasks:
+            det, runs = self.runner.precheck(t, self.config.k)
+            evidence[t.key].reference = runs[0].outcome
+            failure = solution_failure(runs[0].outcome)
+            if failure is not None:
+                det = Determinism.STABLE_FAIL if det is Determinism.STABLE_PASS else det
+                _skipped(t, f"reference solution failed ({failure})")
+            elif det is not Determinism.STABLE_PASS:
+                _skipped(t, _grader_reason(det, len(runs)))
+            else:
+                references[t.key] = runs
+            determinism[t.key] = det
+        return determinism, references
 
     def _requirements_stage(
-        self, tasks: Sequence[Task], first: Mapping[str, Outcome]
+        self, tasks: Sequence[Task], references: Mapping[str, Sequence[Execution]]
     ) -> dict[str, list[Requirement]]:
-        """Stage B: requirements by task key, from the task text and the reference outcome.
+        """Stage B: requirements by task key, from the task text and first reference outcome.
 
-        One extraction call covers every task; an unanswered request raises
-        :class:`PendingWorkError` at once, because every later stage needs requirements.
+        Only the tasks that stage A kept are sent, in one extraction call; with none, no
+        call is made. The first stage A run (repetition 0, no probes) is the execution
+        that requests were built from before the pre-check moved to stage A, so a
+        request is unchanged. An unanswered request raises :class:`PendingWorkError` at
+        once, because every later stage needs requirements.
         """
-        return self.extractor.extract([(t, first[t.key]) for t in tasks])
+        if not tasks:
+            return {}
+        return self.extractor.extract([(t, references[t.key][0].outcome) for t in tasks])
 
     def _classical_stage(
         self,
         tasks: Sequence[Task],
         requirements: Mapping[str, Sequence[Requirement]],
+        references: Mapping[str, Sequence[Execution]],
+        determinism: dict[str, Determinism],
         evidence: Mapping[str, TaskEvidence],
-    ) -> tuple[dict[str, Determinism], list[tuple[Task, Variant]]]:
-        """Stage C: determinism pre-check, requirement validity, and classical variants.
+    ) -> list[tuple[Task, Variant]]:
+        """Stage C: requirement validity on the reference, then the classical variants.
 
-        Grades each reference ``k`` times with the requirement probes, keeps the
-        requirements that hold on every reference run, and executes and witness-validates
-        each classical variant once. Returns each task's determinism and the executed
-        variants.
+        Keeps the requirements that hold on every reference run. When they need
+        function-call probes, the reference is graded ``k`` more times with them, and
+        those runs replace the stage A runs: they give the reference outcomes and decide
+        the task's determinism (updated in ``determinism``), as the pre-check did before
+        it moved to stage A. A task the grader no longer passes stably then keeps its
+        requirements but gets no variants, with one line on stderr. Each classical
+        variant is executed once and witness-validated; returns the executed variants.
         """
         gen = self.generator or default_generator(self.config)
-        determinism: dict[str, Determinism] = {}
         classical: list[tuple[Task, Variant]] = []
         for t in tasks:
             ev = evidence[t.key]
             reqs = requirements.get(t.key, [])
-            det, runs = self.runner.precheck(t, self.config.k, probes_of(reqs))
-            determinism[t.key] = det
+            probes = probes_of(reqs)
+            runs = references[t.key]
+            if probes:
+                determinism[t.key], runs = self.runner.precheck(t, self.config.k, probes)
             refs = [r.outcome for r in runs]
             ev.reference = refs[0]
             ev.requirements, ev.invalid_requirements = valid_requirements(reqs, refs)
+            if determinism[t.key] is not Determinism.STABLE_PASS:  # only after probe runs
+                reason = _grader_reason(determinism[t.key], len(runs), probed=True)
+                _skipped(t, reason, "after requirement extraction")
+                continue
             ctx = context_for(t, refs[0], self.adapter.mutable_files(t))
             for v in gen.variants(t.id, t.reference_solution, ctx):
                 classical += self._execute_variant(t, v, ev)
-        return determinism, classical
+        return classical
 
     def _proposal_stage(
         self, tasks: Sequence[Task], evidence: Mapping[str, TaskEvidence]
     ) -> tuple[list[tuple[Task, Variant]], list[str]]:
         """Stage C2: model-proposed variants, executed and witness-validated (optional).
 
-        Returns the executed proposals and the hashes of unanswered proposal requests;
-        while any request is unanswered, no proposal is executed.
+        Only scorable tasks are sent; with none, no call is made. Returns the executed
+        proposals and the hashes of unanswered proposal requests; while any request is
+        unanswered, no proposal is executed.
         """
-        if self.proposer is None:
+        if self.proposer is None or not tasks:
             return [], []
         try:
             proposals = self.proposer.propose([(t, evidence[t.key].requirements) for t in tasks])

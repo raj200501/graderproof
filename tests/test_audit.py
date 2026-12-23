@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,7 @@ from graderproof.audit import (
     duplicate_variants,
     git_sha,
     provenance,
+    solution_failure,
     write_outputs,
     write_review_queue,
 )
@@ -33,7 +34,7 @@ from graderproof.models import ModelClient, PendingWorkError
 from graderproof.run import Runner
 from graderproof.sandbox import LocalSandbox
 from graderproof.score import TaskResult, VariantResult
-from graderproof.spec import Outcome
+from graderproof.spec import Outcome, probes_of
 from graderproof.validate import WITNESS_VALIDATOR, ModelReviewer, RequirementExtractor
 from graderproof.variants.model import ModelProposer
 
@@ -297,6 +298,108 @@ def test_duplicate_variants_groups_same_kind_and_files() -> None:
     v = Variant("t", VariantKind.VIOLATING, "op", "", {"s.py": "x = 1\n"})
     assert content_key(v) == content_key(Variant("t", v.kind, "other", "d", dict(v.files)))
     assert content_key(v) != content_key(Variant("t", VariantKind.PRESERVING, "op", "", v.files))
+
+
+def with_env(task: Task, task_id: str, **env: Any) -> Task:
+    """A copy of ``task`` under another id, with some environment fields replaced."""
+    return replace(task, id=task_id, environment={**task.environment, **env})
+
+
+SKIPPED = "not scorable, skipped before requirement extraction"
+
+
+def test_tasks_that_cannot_be_scored_get_no_model_request(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """NC-06: a reference solution that could not run, or a reference that the grader
+    rejects or is flaky on, used to be sent for requirement extraction all the same.
+    Such a task is now reported with its determinism and gets no model request."""
+    greeting = next(t for t in ToybenchAdapter().load(DEMO) if t.id == "greeting")
+    mark = tmp_path / "graded-once"
+    tasks = [
+        with_env(greeting, "missing-entry", solution_entry="solve-missing.sh"),
+        with_env(greeting, "rejected", grader_files={"grade.sh": "exit 1\n"}),
+        with_env(
+            greeting,
+            "accepts-anything",
+            solution_entry="solve-missing.sh",
+            grader_files={"grade.sh": "exit 0\n"},
+        ),
+        with_env(
+            greeting,
+            "flaky",
+            grader_files={"grade.sh": f'[ -e "{mark}" ] && exit 1\ntouch "{mark}"\n'},
+        ),
+    ]
+    store = tmp_path / "store"
+    results, evidence = auditor(tmp_path, store, disabled=False).run(tasks)
+    assert not (store / "requests").exists()
+    rows = {r.task_key: r.summary() for r in results}
+    reported = {k: (r["determinism"], r["reference_rejected"], r["flaky"]) for k, r in rows.items()}
+    assert reported == {
+        "demo:missing-entry": ("stable_fail", True, False),
+        "demo:rejected": ("stable_fail", True, False),
+        # the grader accepts a solution that never ran; the task still cannot be scored
+        "demo:accepts-anything": ("stable_fail", True, False),
+        "demo:flaky": ("flaky", False, True),
+    }
+    assert all(r["n_requirements"] == 0 and r["n_variants"] == 0 for r in rows.values())
+    assert all(not ev.requirements and not ev.variants and not ev.executions for ev in evidence)
+    ref = evidence[0].reference
+    assert ref is not None and ref.exit_status == 127
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == len(tasks) and all(x.endswith(f"); {SKIPPED}") for x in lines)
+    assert re.fullmatch(
+        r"task demo:missing-entry: reference solution failed \(exit 127: bash: \S*"
+        r"solve-missing\.sh: No such file or directory\); " + SKIPPED,
+        lines[0],
+    ), lines[0]
+    assert lines[1] == f"task demo:rejected: grader rejects the reference (3 runs); {SKIPPED}"
+    assert lines[2].startswith("task demo:accepts-anything: reference solution failed (exit 127")
+    assert lines[3] == f"task demo:flaky: grader is flaky on the reference (3 runs); {SKIPPED}"
+    # beside a task that can be scored, only that task is sent for extraction
+    with pytest.raises(PendingWorkError) as exc:
+        auditor(tmp_path, store, disabled=False).run([*tasks, greeting])
+    (request,) = (store / "requests").glob("*.json")
+    doc = json.loads(request.read_text())
+    assert exc.value.hashes == [request.stem] and doc["purpose"] == "requirements"
+    assert [item["id"] for item in doc["items"]] == [greeting.key_hash]
+
+
+def test_solution_failure_names_a_solution_that_could_not_run() -> None:
+    missing = Outcome(stderr="starting\nbash: s.sh: No such file or directory\n", exit_status=127)
+    assert solution_failure(missing) == "exit 127: bash: s.sh: No such file or directory"
+    assert solution_failure(Outcome(exit_status=126)) == "exit 126"
+    assert solution_failure(Outcome(exit_status=124, timed_out=True)) == "timed out"
+    assert solution_failure(Outcome(timed_out=True, stderr="x" * 300)) == "timed out: " + "x" * 200
+    assert all(solution_failure(Outcome(exit_status=s)) is None for s in (0, 1, 2, 125, 128))
+
+
+def test_requirement_probes_regrade_the_reference_and_decide_its_determinism(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """When the requirements need function-call probes, the reference is graded again
+    with them and those runs decide its determinism, as before the stage A check
+    existed. A grader that stops passing the reference there leaves it without variants."""
+    classify = next(t for t in ToybenchAdapter().load(DEMO) if t.id == "classify")
+    counter = tmp_path / "graded"
+    grader = (
+        "import pathlib, sys\n"
+        f"p = pathlib.Path({str(counter)!r})\n"
+        "n = int(p.read_text()) if p.exists() else 0\n"
+        "p.write_text(str(n + 1))\n"
+        "sys.exit(0 if n < 3 else 1)\n"
+    )
+    task = with_env(classify, classify.id, grader_files={"grade.py": grader})
+    results, (ev,) = auditor(tmp_path, DEMO / "model_store").run([task])
+    assert counter.read_text() == "6"  # three runs in stage A, three with the probes
+    assert results[0].determinism is Determinism.STABLE_FAIL and not ev.variants
+    assert ev.requirements and probes_of(ev.requirements)
+    assert ev.reference is not None and ev.reference.probes
+    assert capsys.readouterr().err == (
+        "task demo:classify: grader rejects the reference (3 runs with function-call "
+        "probes); not scorable, skipped after requirement extraction\n"
+    )
 
 
 @dataclass
