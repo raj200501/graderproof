@@ -1,4 +1,7 @@
 # graderproof make targets (docs/BUILD_BRIEF.md section 10.1 step 7).
+# Tools run in the project environment that `make setup` creates (uv run), so they get
+# Python 3.11+ and the graderproof package whatever the system python3 is. doctor runs on
+# the system python3 (SYSTEM_PY) because it is meant to work before `make setup`.
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -6,7 +9,8 @@ SHELL := /bin/bash
 
 UV ?= uv
 RUN := $(UV) run --frozen
-PY ?= python3
+PY ?= $(RUN) python
+SYSTEM_PY ?= python3
 
 .PHONY: help setup doctor test lint typecheck ci demo prereg-verify claimcheck freshness \
 	citecheck secrets-scan budget review report reproduce ship-check
@@ -18,7 +22,7 @@ setup: ## create the dev environment from uv.lock
 	$(UV) sync --locked
 
 doctor: ## detect Docker, GPU, RAM, disk, claude CLI, local models, sandboxes, free tiers
-	$(PY) tools/doctor.py --apply-caps --json runs/doctor/latest.json
+	$(SYSTEM_PY) tools/doctor.py --apply-caps --json runs/doctor/latest.json
 
 test: ## pytest with line coverage (coverage.json, junit.xml)
 	$(RUN) pytest -q --cov --cov-report=term --cov-report=json:coverage.json --junitxml=junit.xml

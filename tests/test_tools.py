@@ -401,6 +401,15 @@ def test_headings_and_sections_skip_code_fences() -> None:
     assert ship_check.section(md, "absent") == ""
 
 
+def test_makefile_tools_use_the_project_environment() -> None:
+    """NC-14: tool targets run in the uv environment; only doctor uses the system python3."""
+    text = (Path(__file__).resolve().parent.parent / "Makefile").read_text()
+    assert "PY ?= $(RUN) python\n" in text
+    assert "\t$(SYSTEM_PY) tools/doctor.py" in text
+    assert "stub" not in text
+    assert "\t$(PY) tools/prereg.py verify\n" in text
+
+
 def test_makefile_ci_target_check(tmp_path: Path) -> None:
     mk = tmp_path / "Makefile"
     mk.write_text("ci: lint typecheck test demo ## all\n")
