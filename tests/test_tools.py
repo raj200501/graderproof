@@ -14,10 +14,12 @@ import pytest
 import review
 import secrets_scan
 import ship_check
-import stub
 import style_check
 
 EM_DASH = chr(0x2014)
+HYPE = "ground" + "breaking"  # split so this file passes the hype-word check it tests
+SOTA = "state of the" + " art"
+EDGE = "cutting" + "-edge"
 
 
 def git_repo(tmp_path: Path) -> Path:
@@ -246,7 +248,7 @@ def test_headless_review_refused_under_billing_guard() -> None:
     assert "billing guard" in why
 
 
-# ---------------------------------------------------------------- style and stub
+# ---------------------------------------------------------------- style
 
 
 def test_style_check_finds_em_dashes(tmp_path: Path) -> None:
@@ -258,9 +260,77 @@ def test_style_check_finds_em_dashes(tmp_path: Path) -> None:
     assert hits == ["a.md:2"]
 
 
-def test_stub_always_fails(capsys: pytest.CaptureFixture[str]) -> None:
-    assert stub.main(["stub.py", "demo", "G4"]) == 1
-    assert "not built yet" in capsys.readouterr().err
+def write_files(root: Path, files: dict[str, str | bytes]) -> list[str]:
+    """Write ``files`` under ``root`` and return their relative paths."""
+    for rel, content in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content)
+    return list(files)
+
+
+def test_style_check_finds_hype_words(tmp_path: Path) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "a.md": f"plain\nA {HYPE} result.\n",
+            "b.md": f"Our {SOTA.upper()} tool\n",
+            "c.md": f"A {SOTA.replace(' ', '-')} idea and a {EDGE.replace('-', ' ')} one\n",
+            "d.md": "x\na " + SOTA.replace(" art", "\nart") + " idea\n",
+            "e.py": f"WORDS = ('{HYPE}', \"{SOTA}\")\n",
+        },
+    )
+    assert style_check.find_hype(tmp_path, [*paths, "gone.md"]) == [
+        f"a.md:2 {HYPE}",
+        f"b.md:1 {SOTA}",
+        f"c.md:1 {SOTA}",
+        f"c.md:1 {EDGE}",
+        f"d.md:2 {SOTA}",
+    ]
+
+
+def test_style_check_allows_quoted_mentions_and_exempt_files(tmp_path: Path) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "quoted.md": f'No hype words such as "{HYPE}," `{SOTA}`, or \u201c{HYPE}\u201d.\n',
+            "CLAUDE.md": HYPE,
+            "docs/BUILD_BRIEF.md": HYPE,
+            "tests/fixtures/third.md": HYPE,
+            "third_party/x.md": HYPE,
+            "bin.dat": b"\0" + HYPE.encode(),
+            "word.md": f"{HYPE}ly and un{HYPE}\n",
+        },
+    )
+    assert style_check.find_hype(tmp_path, paths) == []
+    write_files(tmp_path, {"open.md": f'"a {HYPE} tool"\n', "half.md": f'"{HYPE} tool\n'})
+    assert style_check.find_hype(tmp_path, ["open.md", "half.md"]) == [
+        f"open.md:1 {HYPE}",
+        f"half.md:1 {HYPE}",
+    ]
+
+
+def test_style_check_passes_its_own_word_list() -> None:
+    repo = Path(__file__).resolve().parent.parent
+    own = ["tools/style_check.py", "tests/test_tools.py", "CLAUDE.md", "docs/BUILD_BRIEF.md"]
+    assert style_check.find_hype(repo, own) == []
+    assert all(style_check.hype_regex(p).search(p) for p in style_check.HYPE_PHRASES)
+
+
+def test_style_check_reports_both_rules(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = git_repo(tmp_path)
+    assert style_check.check(repo) == 0
+    assert "style-check: clean" in capsys.readouterr().out
+    (repo / "README.md").write_text(f"A {HYPE} tool {EM_DASH} really.\n")
+    commit_all(repo, "readme")
+    assert style_check.check(repo) == 1
+    out = capsys.readouterr().out
+    assert "em dash: README.md:1" in out
+    assert f"hype word: README.md:1 {HYPE}" in out
+    assert "style-check: FAIL (1 lines with em dashes, 1 hype words)" in out
 
 
 # ---------------------------------------------------------------- ship-check

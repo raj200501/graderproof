@@ -1,5 +1,4 @@
 # graderproof make targets (docs/BUILD_BRIEF.md section 10.1 step 7).
-# Targets that are not built yet run tools/stub.py and fail, so no gate can pass by accident.
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -24,7 +23,7 @@ doctor: ## detect Docker, GPU, RAM, disk, claude CLI, local models, sandboxes, f
 test: ## pytest with line coverage (coverage.json, junit.xml)
 	$(RUN) pytest -q --cov --cov-report=term --cov-report=json:coverage.json --junitxml=junit.xml
 
-lint: ## ruff check, ruff format --check, no em dashes
+lint: ## ruff check, ruff format --check, no em dashes or hype words
 	$(RUN) ruff check .
 	$(RUN) ruff format --check .
 	$(RUN) python tools/style_check.py
