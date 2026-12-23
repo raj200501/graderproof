@@ -2680,6 +2680,19 @@ def test_g14_checks_keyed_rows_in_the_clone_and_in_the_origin(tmp_path: Path) ->
     assert not r.ok and "key" in r.evidence
 
 
+def test_g14_on_a_public_clone_says_it_needs_the_private_originals(tmp_path: Path) -> None:
+    """NC-12: a public clone has no private/, so the keyed rows cannot be checked against
+    their private original. G14 still fails there, and its first words say why."""
+    public = {k: v for k, v in g14_files().items() if not k.startswith("private/")}
+    r = g14(tmp_path, public)
+    assert not r.ok
+    assert r.evidence == (
+        "bfcl: needs the maintainer's private/ originals, which are not published by design "
+        "(private/audit/bfcl/variants.jsonl is missing)"
+    )
+    assert len(f"G14 FAIL {r.evidence}") <= 160  # ship-check prints 160 characters of evidence
+
+
 def test_g14_evidence_in_private_accepts_only_the_preregistered_layout() -> None:
     """A relative path must start with private/. An absolute one must read
     <main>/private/evidence/... (prereg 0002 and 0003): its last segment named private is
