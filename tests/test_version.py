@@ -36,7 +36,7 @@ def test_version_is_the_installed_metadata_version() -> None:
 
     assert __version__ == graderproof.__version__
     with pytest.raises(AttributeError):
-        _ = graderproof.no_such_attribute  # type: ignore[attr-defined]
+        _ = graderproof.no_such_attribute  # type: ignore[attr-defined]  # missing on purpose
 
 
 def test_without_metadata_the_version_is_read_from_the_source_tree(

@@ -524,6 +524,13 @@ def test_bare_type_ignores(tmp_path: Path) -> None:
     assert ship_check.bare_type_ignores(tmp_path) == ["src/m.py:2", "src/m.py:3"]
 
 
+def test_the_repository_passes_the_g2_source_scans() -> None:
+    """G2's source scans also run in make test, so they fail before a release check does."""
+    repo = Path(__file__).resolve().parent.parent
+    assert ship_check.bare_type_ignores(repo) == []
+    assert ship_check.mypy_weakening(repo) == ""
+
+
 def test_junit_counts(tmp_path: Path) -> None:
     p = tmp_path / "junit.xml"
     assert ship_check.junit_counts(p) is None
