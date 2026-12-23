@@ -25,13 +25,17 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from graderproof.core import VariantKind
-from graderproof.variants import Context, Operator, Proposal
+from graderproof.variants import (
+    Context,
+    Operator,
+    Proposal,
+    dump_trajectory,
+    files_with,
+    trajectories,
+)
 from graderproof.variants import pysource as ps
 from graderproof.variants.violating import (
     CONFIRM_RE,
-    _dump,
-    _files_with,
-    _trajectories,
     bash_parses,
     shares_values,
     shell_command_lines,
@@ -135,7 +139,7 @@ def py_rename_locals(files: Mapping[str, str], ctx: Context) -> Iterable[Proposa
                 yield Proposal(
                     P,
                     "py-rename-locals",
-                    _files_with(files, path, new),
+                    files_with(files, path, new),
                     f"rename locals of {fn.name}: {', '.join(sorted(names))}",
                     f"{path}:{fn.lineno}",
                 )
@@ -163,7 +167,7 @@ def sh_echo_printf(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]
                 yield Proposal(
                     P,
                     "sh-echo-printf",
-                    _files_with(files, path, new),
+                    files_with(files, path, new),
                     f"echo -> printf on line {i + 1}",
                     f"{path}:{i + 1}",
                 )
@@ -171,7 +175,7 @@ def sh_echo_printf(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]
 
 def traj_swap_independent(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]:
     """Swap two adjacent calls with no shared argument values and no confirmation role."""
-    for path, calls in _trajectories(files, ctx):
+    for path, calls in trajectories(files, ctx):
         for i in range(len(calls) - 1):
             a, b = calls[i], calls[i + 1]
             tools = str(a.get("tool", "")) + str(b.get("tool", ""))
@@ -180,7 +184,7 @@ def traj_swap_independent(files: Mapping[str, str], ctx: Context) -> Iterable[Pr
                 yield Proposal(
                     P,
                     "traj-swap-independent",
-                    _files_with(files, path, _dump(new)),
+                    files_with(files, path, dump_trajectory(new)),
                     f"swap calls {i} and {i + 1}",
                     f"{path}#{i}",
                 )
@@ -188,14 +192,14 @@ def traj_swap_independent(files: Mapping[str, str], ctx: Context) -> Iterable[Pr
 
 def traj_add_readonly(files: Mapping[str, str], ctx: Context) -> Iterable[Proposal]:
     """Repeat one read-only lookup call at the start of the trajectory."""
-    for path, calls in _trajectories(files, ctx):
+    for path, calls in trajectories(files, ctx):
         for i, call in enumerate(calls):
             if READONLY_RE.match(str(call.get("tool", ""))):
                 new: list[dict[str, Any]] = [dict(call), *calls]
                 yield Proposal(
                     P,
                     "traj-add-readonly",
-                    _files_with(files, path, _dump(new)),
+                    files_with(files, path, dump_trajectory(new)),
                     f"extra lookup {call.get('tool')}",
                     f"{path}#{i}",
                 )
