@@ -6,6 +6,7 @@ import inspect
 import json
 import re
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -42,7 +43,13 @@ ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "examples" / "demo"
 LEDGER = ROOT / "artifacts" / "usage" / "ledger.jsonl"
 BUDGET = ROOT / "budget.toml"
-GOLDEN = ROOT / "tests" / "golden" / "demo_output.txt"
+# BSD wc pads its count, so macOS has its own golden output (DECISIONS.md D66).
+GOLDEN = (
+    ROOT
+    / "tests"
+    / "golden"
+    / ("demo_output.macos.txt" if sys.platform == "darwin" else "demo_output.txt")
+)
 
 
 def auditor(tmp_path: Path, store: Path, disabled: bool = True) -> Auditor:

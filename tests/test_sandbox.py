@@ -448,7 +448,9 @@ def test_only_macos_may_skip_the_memory_limit() -> None:
     sb.apply_limits(sb.Limits(), setrlimit=fake, platform="darwin")
     assert seen == [resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_CORE]
     with pytest.raises(ValueError, match="maximum limit"):
-        sb.apply_limits(sb.Limits(), setrlimit=recording_setrlimit(resource.RLIMIT_AS)[1])
+        sb.apply_limits(
+            sb.Limits(), setrlimit=recording_setrlimit(resource.RLIMIT_AS)[1], platform="linux"
+        )
     with pytest.raises(ValueError, match="maximum limit"):
         sb.apply_limits(
             sb.Limits(), setrlimit=recording_setrlimit(resource.RLIMIT_CPU)[1], platform="darwin"

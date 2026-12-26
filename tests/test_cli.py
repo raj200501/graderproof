@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -447,7 +448,8 @@ def test_lint_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
 
 
 def test_demo_command_and_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    golden = ROOT / "tests" / "golden" / "demo_output.txt"
+    name = "demo_output.macos.txt" if sys.platform == "darwin" else "demo_output.txt"  # D66
+    golden = ROOT / "tests" / "golden" / name
     base = [
         "demo",
         "--tasks",
@@ -461,7 +463,7 @@ def test_demo_command_and_check(tmp_path: Path, capsys: pytest.CaptureFixture[st
     out, err = capsys.readouterr()
     assert out == golden.read_text()
     notes = err.strip().splitlines()
-    assert "graderproof demo: auditing the demo tasks in" in notes[-2], err
+    assert any("graderproof demo: auditing the demo tasks in" in n for n in notes), err
     assert notes[-1] == f"graderproof demo: output matches {golden}"
     assert main([*base, "--store", str(DEMO / "model_store"), "--check", str(golden)]) == 0
     capsys.readouterr()

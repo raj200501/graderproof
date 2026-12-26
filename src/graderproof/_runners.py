@@ -29,11 +29,11 @@ PROBE_TIMEOUT_S = 5
 
 def jsonable(value: Any) -> Any:
     """Convert a Python value to plain JSON (tuples to lists, sets sorted, others repr)."""
-    if value is None or isinstance(value, bool | int | float | str):
+    if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    if isinstance(value, list | tuple):
+    if isinstance(value, (list, tuple)):
         return [jsonable(v) for v in value]
-    if isinstance(value, set | frozenset):
+    if isinstance(value, (set, frozenset)):
         return sorted((jsonable(v) for v in value), key=canonical_json)
     if isinstance(value, Mapping):
         return {str(k): jsonable(v) for k, v in value.items()}
