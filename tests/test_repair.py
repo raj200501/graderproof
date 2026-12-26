@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import json
 import os
 import subprocess
@@ -15,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from graderproof import demo, repair
+from graderproof import _runners, demo, repair, spec
 from graderproof.adapters import Adapter, toybench
 from graderproof.adapters.toybench import ToybenchAdapter
 from graderproof.audit import Auditor
@@ -458,6 +459,8 @@ def test_repair_command_public_private_and_generalize(
         "local_model_max_params_b = 8\ndisk_floor_gb = 8\n"
     )
     common = [str(DEMO), "--evidence", str(evidence), "--benchmark", "demo", "--k", "1"]
+    if sys.platform == "darwin":  # no bubblewrap; the demo tasks are the project's own
+        common += ["--sandbox", "local"]
     common += [
         "--store",
         str(tmp_path / "store"),
@@ -550,3 +553,16 @@ def fresh_batch_answers(
         return {"verdict": verdicts.get(solve, "unsure"), "reason": "stub"}
 
     return answer
+
+
+def test_vendored_checker_runs_on_a_python3_older_than_3_10() -> None:
+    """A repaired grader runs under the host's ``python3`` (3.9 on macOS), where
+    ``isinstance(x, a | b)`` raises TypeError."""
+    for module in (spec, _runners):
+        for node in ast.walk(ast.parse(inspect.getsource(module))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "isinstance"
+            ):
+                assert not isinstance(node.args[1], ast.BinOp), f"{module.__name__}:{node.lineno}"

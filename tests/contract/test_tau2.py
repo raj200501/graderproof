@@ -732,6 +732,7 @@ def test_main_convert_fetch_venv(
     ]
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS temp dirs are not under /tmp")
 def test_main_check(
     converted: Path,
     tmp_path: Path,

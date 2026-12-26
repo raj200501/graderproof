@@ -28,7 +28,8 @@ def snippet() -> str:
 
 def golden_rows() -> dict[str, tuple[str, bool, bool]]:
     """Task key: (mutation score to two places, false accept, false reject)."""
-    text = (ROOT / "tests" / "golden" / "demo_output.txt").read_text(encoding="utf-8")
+    name = "demo_output.macos.txt" if sys.platform == "darwin" else "demo_output.txt"  # D66
+    text = (ROOT / "tests" / "golden" / name).read_text(encoding="utf-8")
     rows = {}
     for block in text.split("\n\n"):
         lines = block.splitlines()
@@ -62,6 +63,7 @@ def test_the_library_snippet_reproduces_the_demo() -> None:
     printed = {}
     for line in proc.stdout.splitlines():
         key, score, fa, fr = line.split()
-        printed[key] = (f"{float(score):.2f}", fa == "True", fr == "True")
+        shown = "n/a" if score == "None" else f"{float(score):.2f}"  # None: not scored
+        printed[key] = (shown, fa == "True", fr == "True")
     assert printed == golden_rows()
     assert hashlib.sha256(LEDGER.read_bytes()).hexdigest() == before

@@ -236,7 +236,7 @@ def render_value(value: Any) -> str:
     if isinstance(value, tuple):
         inner = ", ".join(render_value(v) for v in value)
         return f"({inner},)" if len(value) == 1 else f"({inner})"
-    if isinstance(value, set | frozenset):
+    if isinstance(value, (set, frozenset)):
         members = "{" + ", ".join(sorted(render_value(v) for v in value)) + "}"
         if isinstance(value, frozenset):
             return f"frozenset({members})" if value else "frozenset()"
